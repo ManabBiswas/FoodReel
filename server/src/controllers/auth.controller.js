@@ -308,7 +308,8 @@ async function forgotPassword(req, res) {
             );
             const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${encodeURIComponent(token)}`;
             const name = user ? user.firstName : account.companyName;
-            await emailService.sendPasswordResetEmail(account.email, name, resetLink)
+            //fire-and-forget: Process exit can lose the mail. Queue it when delivery must be guaranteed.
+            emailService.sendPasswordResetEmail(account.email, name, resetLink)
                 .catch((error) => console.error("Password reset email failed:", error.message));
         }
 

@@ -26,6 +26,7 @@ const adminController = (await import('../src/controllers/admin.controller.js'))
 const userModel = (await import('../src/models/user.Model.js')).default;
 const foodPartnerModel = (await import('../src/models/foodPartner.Model.js')).default;
 const orderModel = (await import('../src/models/order.model.js')).default;
+const emailService = (await import('../src/services/email.service.js')).default;
 const isLoggedin = (await import('../src/middlewares/isLoggedin.js')).default;
 const isAdmin = (await import('../src/middlewares/isAdmin.js')).default;
 const isFoodPartnerLoggedin = (await import('../src/middlewares/isFoodPartnerLoggedin.js')).default;
@@ -37,6 +38,7 @@ const realUserFindById = userModel.findById.bind(userModel);
 const realPartnerFindById = foodPartnerModel.findById.bind(foodPartnerModel);
 const realOrderFindOne = orderModel.findOne.bind(orderModel);
 const realOrderFindOneAndUpdate = orderModel.findOneAndUpdate.bind(orderModel);
+const realSendPasswordResetEmail = emailService.sendPasswordResetEmail;
 
 after(() => {
     adminModel.findOne = realFindOne;
@@ -45,6 +47,7 @@ after(() => {
     foodPartnerModel.findById = realPartnerFindById;
     orderModel.findOne = realOrderFindOne;
     orderModel.findOneAndUpdate = realOrderFindOneAndUpdate;
+    emailService.sendPasswordResetEmail = realSendPasswordResetEmail;
 });
 
 const fakeRes = () => {
@@ -269,6 +272,30 @@ test('blocking a partner and deactivating an admin bump tokenVersion', () => {
         const block = src.slice(start, start + 1200);
         assert.match(block, /tokenVersion/, `${fn} must revoke existing sessions`);
     }
+});
+
+// ---------- password reset must not wait for the mail server ----------
+
+test('forgotPassword responds before the email promise settles', async () => {
+    const account = {
+        _id: 'u1',
+        email: 'reset@example.com',
+        firstName: 'Test',
+        tokenVersion: 0,
+    };
+    userModel.findOne = async () => account;
+    let sendStarted = false;
+    emailService.sendPasswordResetEmail = () => {
+        sendStarted = true;
+        return new Promise(() => {}); // never settles: an SMTP hang
+    };
+
+    const res = fakeRes();
+    await authController.forgotPassword({ body: { email: account.email } }, res);
+
+    assert.equal(sendStarted, true, 'the mail is still fired');
+    assert.equal(res.statusCode, 200, 'the response does not wait for it');
+    assert.equal(res.body.success, true);
 });
 
 // ---------- payment failure cannot rewrite a captured payment ----------
