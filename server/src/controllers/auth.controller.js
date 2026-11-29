@@ -342,15 +342,20 @@ async function resetPassword(req, res) {
         }
 
         const model = decoded.kind === "user" ? userModel : foodPartnerModel;
-        const account = await model.findById(decoded.id);
-        if (!account || (account.tokenVersion ?? 0) !== (decoded.tv ?? 0)) {
+        const expected = decoded.tv ?? 0; 
+        // The version check lives in the write, so only one request can consume the link.
+        const filter = expected === 0
+            ? { _id: decoded.id, $or: [{ tokenVersion: 0 }, { tokenVersion: { $exists: false } }] }
+            : { _id: decoded.id, tokenVersion: expected };
+
+        const result = await model.updateOne(filter, {
+            $set: { password: await hashNewPassword(password) },
+            $inc: { tokenVersion: 1 }
+        });
+
+        if (result.modifiedCount === 0) {
             return res.status(400).json({ error: "This reset link is invalid or has expired" });
         }
-
-        await model.updateOne(
-            { _id: account._id },
-            { $set: { password: await hashNewPassword(password) }, $inc: { tokenVersion: 1 } }
-        );
 
         res.status(200).json({
             success: true,
