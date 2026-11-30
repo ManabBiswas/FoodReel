@@ -38,7 +38,7 @@ const UsersTab = ({ navigate, setError, setConfirmAction }) => {
     try {
       await axios.delete(API_ENDPOINTS.admin.deleteUser(id), axiosConfig)
       setUsers(prev => prev.filter(u => u._id !== id))
-    } catch { setError('Failed to delete user') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to delete user') }
   }
 
   return (

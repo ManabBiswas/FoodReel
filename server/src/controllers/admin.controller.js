@@ -412,7 +412,18 @@ async function toggleUserBlock(req, res) {
 
 async function deleteUser(req, res) {
     try {
-        const user = await userModel.findByIdAndDelete(req.params.userId);
+        const { userId } = req.params;
+
+        // Orders point at the user. Deleting the row would orphan the financial
+        // history, so refuse and let the admin block the account instead.
+        const orderCount = await orderModel.countDocuments({ user: userId });
+        if (orderCount > 0) {
+            return res.status(409).json({
+                error: "Cannot delete a user with orders. Block the account instead so order history stays intact."
+            });
+        }
+
+        const user = await userModel.findByIdAndDelete(userId);
         invalidateDashboardCaches();
         if (!user) {
             return res.status(404).json({ error: "User not found" });
@@ -601,7 +612,21 @@ async function togglePartnerBlock(req, res) {
 
 async function deletePartner(req, res) {
     try {
-        const partner = await foodPartnerModel.findByIdAndDelete(req.params.partnerId);
+        const { partnerId } = req.params;
+
+        // Orders and menu items point at the partner. Deleting the row would
+        // orphan both, so refuse and let the admin block the account instead.
+        const [orderCount, menuCount] = await Promise.all([
+            orderModel.countDocuments({ 'items.foodPartner': partnerId }),
+            foodModel.countDocuments({ foodPartner: partnerId }),
+        ]);
+        if (orderCount > 0 || menuCount > 0) {
+            return res.status(409).json({
+                error: "Cannot delete a partner with menu items or orders. Block the account instead so order history stays intact."
+            });
+        }
+
+        const partner = await foodPartnerModel.findByIdAndDelete(partnerId);
         invalidateDashboardCaches();
         if (!partner) {
             return res.status(404).json({ error: "Partner not found" });

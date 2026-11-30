@@ -859,7 +859,7 @@ function pruneDeletedItems(cart) {
 }
 
 // Shared cart audit to surface availability/price issues and keep prices fresh
-function auditCartIssues(cart) {
+export function auditCartIssues(cart) {
     const issues = [];
 
     for (const item of cart.items) {
@@ -870,6 +870,17 @@ function auditCartIssues(cart) {
                 itemId: item._id,
                 type: 'NOT_FOUND',
                 message: 'Item no longer exists'
+            });
+            continue;
+        }
+
+        // Match POST /api/orders: 
+        if (foodItem.postType !== 'food' || foodItem.isActive === false) {
+            issues.push({
+                itemId: item._id,
+                name: foodItem.name,
+                type: 'UNAVAILABLE',
+                message: `${foodItem.name} is currently unavailable`
             });
             continue;
         }

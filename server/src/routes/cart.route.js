@@ -44,7 +44,7 @@ router.get('/validate', isLoggedin, cartController.validateCart);
 
 // POST /api/cart/checkout - Convert cart to order
 // Own scope ('cart.checkout', not 'order.create') so a key reused across
-// this endpoint and POST /api/orders cannot collide; no header = pass-through.
+// this endpoint and POST /api/orders cannot collide
 router.post('/checkout', isLoggedin, withIdempotency('cart.checkout'), cartController.checkout);
 
 export default router;

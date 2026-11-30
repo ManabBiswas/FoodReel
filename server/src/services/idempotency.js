@@ -72,12 +72,20 @@ export const releaseKey = async ({ scope, key, userId }) => {
 /**
  * Express middleware wrapper.
  *
- * With no `Idempotency-Key` header the request passes straight through, so
- * existing clients are unaffected.
+ * The `Idempotency-Key` header is required on every route that uses this
+ * middleware. These are money-bearing POSTs; a client that forgets the header
+ * is told, instead of being allowed to create a second order.                   
  */
 export const withIdempotency = (scope) => async (req, res, next) => {
     const key = normaliseKey(req.get('idempotency-key'));
-    if (!key || !req.user?._id) return next();
+    if (!key) {
+        return res.status(400).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_REQUIRED',
+            message: 'Idempotency-Key header is required for this request',
+        });
+    }
+    if (!req.user?._id) return next();
 
     const userId = req.user._id;
     const claim = await claimKey({ scope, key, userId });

@@ -28,7 +28,6 @@ const orderIdParams = validateParams({
         }
     }),
     // A retried checkout must not create a second order (and a second charge).
-    // No header = no idempotency, so existing clients are unaffected.
     withIdempotency('order.create'),
     orderController.createOrder
   );

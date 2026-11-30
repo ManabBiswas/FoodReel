@@ -48,7 +48,7 @@ const PartnersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) =>
       await axios.delete(API_ENDPOINTS.admin.deletePartner(id), axiosConfig)
       setPartners(prev => prev.filter(p => p._id !== id))
       onDataChanged?.()
-    } catch { setError('Failed to delete partner') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to delete partner') }
   }
 
   return (
