@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideWebhookAction, ACTION, REASON } from '../src/services/webhook.handler.js';
+import { decideWebhookAction, pickWebhookEntity, ACTION, REASON } from '../src/services/webhook.handler.js';
 
 /**
  * Webhooks are the gateway's word, retried until we return 2xx. Two failure
@@ -252,6 +252,17 @@ describe('order.paid', () => {
         assert.equal(result.changes.paymentStatus, 'completed');
     });
 
+    test('records the payment id from the paired payment entity', () => {
+        const result = decideWebhookAction({
+            event: 'order.paid',
+            entity: { id: 'order_ABC', amount: 200000, amount_paid: 200000, notes: { orderId: 'o1' } },
+            order: freshOrder(),
+            payment: { id: 'pay_ABC' },
+        });
+        assert.equal(result.action, ACTION.APPLY);
+        assert.equal(result.changes.razorpayPaymentId, 'pay_ABC');
+    });
+
     test('refuses a paid amount smaller than the order total', () => {
         const result = decideWebhookAction({
             event: 'order.paid',
@@ -273,6 +284,36 @@ describe('order.paid', () => {
         });
         assert.equal(result.action, ACTION.REJECT);
         assert.equal(result.code, 'ORDER_CANCELLED');
+    });
+});
+
+describe('payload entity selection', () => {
+    const orderEntity = { id: 'order_ABC', amount: 200000, amount_paid: 200000 };
+    const paymentEntity = { id: 'pay_ABC', order_id: 'order_ABC', amount: 200000 };
+    const refundEntity = { id: 'rfnd_ABC', payment_id: 'pay_ABC', amount: 200000 };
+
+    test('order.paid uses the order entity, not the payment entity', () => {
+        const picked = pickWebhookEntity(
+            { order: { entity: orderEntity }, payment: { entity: paymentEntity } },
+            'order.paid'
+        );
+        assert.equal(picked, orderEntity);
+    });
+
+    test('refund events use the refund entity, not the payment entity', () => {
+        const picked = pickWebhookEntity(
+            { refund: { entity: refundEntity }, payment: { entity: paymentEntity } },
+            'refund.processed'
+        );
+        assert.equal(picked, refundEntity);
+    });
+
+    test('payment events use the payment entity', () => {
+        const picked = pickWebhookEntity(
+            { payment: { entity: paymentEntity }, order: { entity: orderEntity } },
+            'payment.captured'
+        );
+        assert.equal(picked, paymentEntity);
     });
 });
 

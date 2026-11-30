@@ -20,12 +20,6 @@ export const scanTicket = async (req, res) => {
         // 1. Verify QR Token (Signature & Expiry)
         const payload = qrService.verifyQRToken(qrToken);
         if (!payload) {
-            // Log reject
-            await FoodFestCheckIn.create({
-                ticketId: null, zoneId, eventId: null,
-                gateStaffId: staffId, gateStaffModel: 'Admin',
-                action: 'reject', rejectReason: 'invalid_token', timestamp: new Date()
-            });
             return res.status(400).json({ 
                 success: false, admitted: false, reason: 'invalid_token', 
                 message: "Invalid or expired QR code" 

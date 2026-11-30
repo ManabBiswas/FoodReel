@@ -39,7 +39,8 @@ const needsDb = { skip: connected ? false : unavailableReason };
 
 const orderModel = (await import('../src/models/order.model.js')).default;
 const paymentService = (await import('../src/services/payment.service.js')).default;
-const { verifyPayment } = await import('../src/controllers/payment.controller.js');
+const { verifyPayment, applyWebhookChanges } = await import('../src/controllers/payment.controller.js');
+const { decideWebhookAction } = await import('../src/services/webhook.handler.js');
 
 const realVerifySignature = paymentService.verifyPaymentSignature;
 const realGetPaymentDetails = paymentService.getPaymentDetails;
@@ -180,6 +181,57 @@ test('a webhook that already settled the same payment is an idempotent success',
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.message, 'Payment already verified');
     assert.equal(res.body.order.paymentStatus, 'completed');
+
+    const stored = await orderModel.findById(order._id).lean();
+    assert.equal(stored.paymentDetails.razorpayPaymentId, RZP_PAYMENT);
+});
+
+test('webhook apply cannot overwrite a cancellation that landed after its read', needsDb, async () => {
+    const order = await makeOrder();
+    const stale = await orderModel.findById(order._id);
+    const decision = decideWebhookAction({ event: 'payment.captured', entity: gatewayPayment(), order: stale });
+    assert.equal(decision.action, 'apply');
+
+    // This is the race: a cancellation lands between the webhook's read and its write.
+    await orderModel.updateOne(
+        { _id: order._id },
+        { $set: { status: 'cancelled', 'cancellation.isCancelled': true } }
+    );
+
+    await assert.rejects(() => applyWebhookChanges(stale, decision), /changed before webhook apply/);
+
+    const stored = await orderModel.findById(order._id).lean();
+    assert.equal(stored.status, 'cancelled', 'cancelled order must stay cancelled');
+    assert.equal(stored.paymentDetails.status, 'pending', 'payment must not be marked completed');
+    assert.equal(stored.paymentDetails.razorpayPaymentId, undefined, 'no stale payment id');
+});
+
+test('webhook apply confirms and records the payment on the normal path', needsDb, async () => {
+    const order = await makeOrder();
+    const snapshot = await orderModel.findById(order._id);
+    const decision = decideWebhookAction({ event: 'payment.captured', entity: gatewayPayment(), order: snapshot });
+
+    await applyWebhookChanges(snapshot, decision);
+
+    const stored = await orderModel.findById(order._id).lean();
+    assert.equal(stored.status, 'confirmed');
+    assert.equal(stored.paymentDetails.status, 'completed');
+    assert.equal(stored.paymentDetails.razorpayPaymentId, RZP_PAYMENT);
+    assert.ok(stored.statusTimestamps.confirmedAt);
+    assert.equal(stored.orderNotes.filter((n) => /Payment captured/.test(n.note)).length, 1);
+});
+
+test('order.paid stores the payment id from the paired payment entity', needsDb, async () => {
+    const order = await makeOrder();
+    const snapshot = await orderModel.findById(order._id);
+    const decision = decideWebhookAction({
+        event: 'order.paid',
+        entity: { id: RZP_ORDER, amount: AMOUNT_PAISE, amount_paid: AMOUNT_PAISE },
+        order: snapshot,
+        payment: gatewayPayment()
+    });
+
+    await applyWebhookChanges(snapshot, decision);
 
     const stored = await orderModel.findById(order._id).lean();
     assert.equal(stored.paymentDetails.razorpayPaymentId, RZP_PAYMENT);

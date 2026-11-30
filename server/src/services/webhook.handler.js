@@ -69,6 +69,20 @@ const resolveOrderKey = (event, entity) => {
     return {};
 };
 
+/**
+ * Pick the entity the event is actually about. `order.paid` and refund events
+ * arrive with both a payment and an order/refund entity; preferring the payment
+ * entity makes the lookup use the wrong id (pay_… instead of order_…), so the
+ * event never finds its order.
+ */
+export const pickWebhookEntity = (payload, event) => {
+    if (event === 'order.paid') return payload?.order?.entity ?? payload?.payment?.entity ?? null;
+    if (typeof event === 'string' && event.startsWith('refund.')) {
+        return payload?.refund?.entity ?? payload?.payment?.entity ?? null;
+    }
+    return payload?.payment?.entity ?? payload?.refund?.entity ?? payload?.order?.entity ?? null;
+};
+
 const decidePaymentCaptured = (entity, order) => {
     if (isSettled(order.paymentDetails)) {
         const existing = order.paymentDetails.razorpayPaymentId;
@@ -147,7 +161,7 @@ const decideRefundFailed = (entity, order) => {
     );
 };
 
-const decideOrderPaid = (entity, order) => {
+const decideOrderPaid = (entity, order, payment) => {
     if (isSettled(order.paymentDetails)) return ignore(REASON.ALREADY_SETTLED);
     if (isCancelled(order)) return reject('ORDER_CANCELLED', 'order.paid for a cancelled order');
     if (order.paymentDetails?.razorpayOrderId && order.paymentDetails.razorpayOrderId !== entity?.id) {
@@ -163,7 +177,17 @@ const decideOrderPaid = (entity, order) => {
             receivedAmount: paid,
         });
     }
-    return apply({ paymentStatus: 'completed', orderStatus: 'confirmed' }, { note: 'Order marked as paid via webhook' });
+    // The order entity carries no payment id. Without it a later cancellation
+    // cannot claim a refund, so take it from the payment entity when present.
+    const paymentId = typeof payment?.id === 'string' ? payment.id : undefined;
+    return apply(
+        {
+            paymentStatus: 'completed',
+            orderStatus: 'confirmed',
+            ...(paymentId ? { razorpayPaymentId: paymentId } : {}),
+        },
+        { note: 'Order marked as paid via webhook' }
+    );
 };
 
 /**
@@ -171,7 +195,7 @@ const decideOrderPaid = (entity, order) => {
  *
  * @returns {{action:'apply'|'ignore'|'reject', changes?:object, reason?:string, code?:string}}
  */
-export function decideWebhookAction({ event, entity, order } = {}) {
+export function decideWebhookAction({ event, entity, order, payment } = {}) {
     if (!event || typeof event !== 'string') return ignore(REASON.UNHANDLED_EVENT);
 
     // For refund events the controller resolves the order by payment id, so an
@@ -197,7 +221,7 @@ export function decideWebhookAction({ event, entity, order } = {}) {
         case 'refund.failed':
             return decideRefundFailed(safeEntity, safeOrder);
         case 'order.paid':
-            return decideOrderPaid(safeEntity, safeOrder);
+            return decideOrderPaid(safeEntity, safeOrder, payment);
         default:
             return ignore(REASON.UNHANDLED_EVENT);
     }

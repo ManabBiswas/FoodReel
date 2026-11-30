@@ -7,7 +7,7 @@ import emailService from '../services/email.service.js';
 import { finalizeTicketPayment } from '../services/foodfest.ticket.service.js';
 import { verifyOrderBinding, verifyPaymentBinding, toPaise } from '../services/payment.verification.js';
 import { initiateClaimedRefund } from '../services/refund.service.js';
-import { decideWebhookAction, resolveOrderKey, ACTION } from '../services/webhook.handler.js';
+import { decideWebhookAction, resolveOrderKey, pickWebhookEntity, ACTION } from '../services/webhook.handler.js';
 import { isGatewayOrderReusable, GATEWAY_ORDER_REUSE_WINDOW_MS } from '../services/gatewayOrderReuse.js';
 import paymentWebhookEventModel from '../models/paymentWebhookEvent.model.js';
 
@@ -517,12 +517,11 @@ export const razorpayWebhook = async (req, res) => {
         }
     }
 
-    // Pull the entity out of the event-specific payload shape
-    const entity =
-        payload?.payment?.entity ??
-        payload?.refund?.entity ??
-        payload?.order?.entity ??
-        null;
+    // Pull the entity out of the event-specific payload shape. Refund and
+    // order.paid events also carry a payment entity, so the event decides
+    // which one is authoritative.
+    const paymentEntity = payload?.payment?.entity ?? null;
+    const entity = pickWebhookEntity(payload, event);
 
     // FoodFest tickets are not Orders - they live in their own collection, so
     // the order lookup below would never find them. Without this branch a ticket
@@ -601,7 +600,7 @@ export const razorpayWebhook = async (req, res) => {
             .catch(() => null);
     }
 
-    const decision = decideWebhookAction({ event, entity, order });
+    const decision = decideWebhookAction({ event, entity, order, payment: paymentEntity });
     await recordWebhookOutcome(eventId, decision);
 
     switch (decision.action) {
@@ -764,47 +763,65 @@ const recordWebhookOutcome = async (eventId, decision, isError = false) => {
   }
 };
 
-// Apply a decision. Each field is written only when the decision allows it.
-const applyWebhookChanges = async (order, decision) => {
+// Apply a decision. Each field is written only when the decision allows it,
+// and the write is conditional on the state the decision was made from: a
+// cancellation or refund claim that lands in between must win, not be
+// overwritten by this stale copy.
+export const applyWebhookChanges = async (order, decision) => {
   if (!order) return;
-  const { changes, note, paidAt } = decision;
+  const { changes = {}, note, paidAt } = decision;
 
+  const filter = { _id: order._id };
+  if (changes.paymentStatus) filter['paymentDetails.status'] = order.paymentDetails?.status ?? null;
+  if (changes.orderStatus) filter.status = order.status;
+  if (changes.refundStatus) filter['cancellation.refundStatus'] = order.cancellation?.refundStatus ?? null;
+
+  const set = {};
   if (changes.paymentStatus) {
-    order.paymentDetails.status = changes.paymentStatus;
+    set['paymentDetails.status'] = changes.paymentStatus;
     if (changes.paymentStatus === 'completed') {
-      if (changes.razorpayPaymentId) order.paymentDetails.razorpayPaymentId = changes.razorpayPaymentId;
-      order.paymentDetails.paidAt = paidAt || new Date();
-      order.paymentDetails.transactionId = changes.razorpayPaymentId;
+      if (changes.razorpayPaymentId) {
+        set['paymentDetails.razorpayPaymentId'] = changes.razorpayPaymentId;
+        set['paymentDetails.transactionId'] = changes.razorpayPaymentId;
+      }
+      set['paymentDetails.paidAt'] = paidAt || new Date();
     }
   }
 
   if (changes.orderStatus) {
-    order.status = changes.orderStatus;
-    if (changes.orderStatus === 'confirmed') order.statusTimestamps.confirmedAt = new Date();
+    set.status = changes.orderStatus;
+    if (changes.orderStatus === 'confirmed') set['statusTimestamps.confirmedAt'] = new Date();
     if (changes.orderStatus === 'cancelled') {
-      order.cancellation.isCancelled = true;
-      order.cancellation.cancelledBy = order.cancellation.cancelledBy || 'system';
-      order.cancellation.cancelledAt = order.cancellation.cancelledAt || new Date();
+      set['cancellation.isCancelled'] = true;
+      set['cancellation.cancelledBy'] = order.cancellation?.cancelledBy || 'system';
+      set['cancellation.cancelledAt'] = order.cancellation?.cancelledAt || new Date();
     }
   }
 
   if (changes.refundStatus) {
-    order.cancellation.refundStatus = changes.refundStatus;
-    if (changes.refundAmount !== undefined) order.cancellation.refundAmount = changes.refundAmount;
+    set['cancellation.refundStatus'] = changes.refundStatus;
+    if (changes.refundAmount !== undefined) set['cancellation.refundAmount'] = changes.refundAmount;
   }
 
-  if (note) order.orderNotes.push({ note, addedBy: 'system' });
+  const update = {};
+  if (Object.keys(set).length) update.$set = set;
+  if (note) update.$push = { orderNotes: { note, addedBy: 'system' } };
 
-  await order.save();
+  const updated = await orderModel.findOneAndUpdate(filter, update, { new: true });
+  if (!updated) {
+    // Let the delivery fail so Razorpay retries; the retry re-decides against
+    // the new state (and may route a captured payment into the refund path).
+    throw new Error(`Order ${order._id} changed before webhook apply`);
+  }
 
   // A webhook can be the only payment-success signal (the customer closed the
   // tab). Count the redemption here too; the service is idempotent.
-  if (changes.paymentStatus === 'completed' && order.coupon?.couponId) {
-    const consumed = await couponService.consumeCoupon(order);
+  if (changes.paymentStatus === 'completed' && updated.coupon?.couponId) {
+    const consumed = await couponService.consumeCoupon(updated);
     if (!consumed.ok) {
-      console.error(`Webhook coupon consume failed for order ${order._id}: ${consumed.code}`);
+      console.error(`Webhook coupon consume failed for order ${updated._id}: ${consumed.code}`);
     }
   }
 
-  console.log(`Webhook applied to order ${order._id}: ${JSON.stringify(changes)}`);
+  console.log(`Webhook applied to order ${updated._id}: ${JSON.stringify(changes)}`);
 };

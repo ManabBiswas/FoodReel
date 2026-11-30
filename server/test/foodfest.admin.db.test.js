@@ -43,16 +43,19 @@ const {
     createTier,
     updateTier
 } = await import('../src/controllers/foodfest/event.admin.controller.js');
+const { scanTicket } = await import('../src/controllers/foodfest/scan.gate.controller.js');
 const FoodFestEvent = (await import('../src/models/FoodFestEvent.model.js')).default;
 const FoodFestZone = (await import('../src/models/FoodFestZone.model.js')).default;
 const FoodFestTier = (await import('../src/models/FoodFestTier.model.js')).default;
+const FoodFestCheckIn = (await import('../src/models/FoodFestCheckIn.model.js')).default;
 
 beforeEach(async () => {
     if (!connected) return;
     await Promise.all([
         FoodFestZone.deleteMany({}),
         FoodFestTier.deleteMany({}),
-        FoodFestEvent.deleteMany({})
+        FoodFestEvent.deleteMany({}),
+        FoodFestCheckIn.deleteMany({})
     ]);
 });
 
@@ -77,10 +80,10 @@ const makeTier = (eventId, over = {}) => FoodFestTier.create({
     ...over
 });
 
-const call = async (handler, { params = {}, body = {} } = {}) => {
+const call = async (handler, { params = {}, body = {}, admin } = {}) => {
     let statusCode = 200;
     let payload;
-    const req = { params, body };
+    const req = { params, body, ...(admin ? { admin } : {}) };
     const res = {
         status(code) { statusCode = code; return this; },
         json(value) { payload = value; return this; }
@@ -88,6 +91,17 @@ const call = async (handler, { params = {}, body = {} } = {}) => {
     await handler(req, res);
     return { statusCode, payload };
 };
+
+test('an invalid QR token is a 400 and writes no check-in row', needsDb, async () => {
+    const { statusCode, payload } = await call(scanTicket, {
+        body: { qrToken: 'not-a-valid-token', zoneId: String(new mongoose.Types.ObjectId()) },
+        admin: { _id: new mongoose.Types.ObjectId() }
+    });
+
+    assert.equal(statusCode, 400, 'a bad QR must be a client error, not a 500');
+    assert.equal(payload.reason, 'invalid_token');
+    assert.equal(await FoodFestCheckIn.countDocuments({}), 0);
+});
 
 test('the admin event list includes drafts and is newest first', needsDb, async () => {
     const older = await makeEvent({ name: 'Older', status: 'published', startTime: at(60) });
