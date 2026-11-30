@@ -1,7 +1,7 @@
 import FoodFestTicket from "../models/FoodFestTicket.model.js";
-import FoodFestTier from "../models/FoodFestTier.model.js";
 import mongoose from "mongoose";
 import { supportsTransactions } from "./transactionSupport.js";
+import { expireTicketAndReleaseSeat, releaseReservedSeat } from "./foodfest.seat.service.js";
 
 let sweeperInterval = null;
 let isRunning = false;
@@ -42,12 +42,13 @@ const expirePendingTickets = async () => {
         createdAt: { $lt: expiryThreshold }
     }).select('_id tierId').limit(100);
 
-    if (staleTickets.length === 0) return { expired: 0 };
-
     const useTransaction = await supportsTransactions();
-    console.log(`🧹 Sweeper: expiring ${staleTickets.length} pending ticket(s)`);
 
     let expired = 0;
+
+    if (staleTickets.length) {
+        console.log(`Sweeper: expiring ${staleTickets.length} pending ticket(s)`);
+    }
 
     for (const ticket of staleTickets) {
         const session = useTransaction ? await mongoose.startSession() : null;
@@ -55,24 +56,8 @@ const expirePendingTickets = async () => {
         try {
             if (session) session.startTransaction();
 
-            const claimed = await FoodFestTicket.findOneAndUpdate(
-                { _id: ticket._id, status: 'pending_payment' },
-                { $set: { status: 'expired' } },
-                { session, new: true }
-            );
-
-            if (claimed) {
-            // Floor at 1 so reserved can never go below zero. It is already 0 when the reservation was released elsewhere, in which case there is nothing to release and the $inc must not run.
-                const released = await FoodFestTier.updateOne(
-                    { _id: ticket.tierId, reserved: { $gte: 1 } },
-                    { $inc: { reserved: -1 } },
-                    { session }
-                );
-                if (released.modifiedCount) expired++;
-                else {
-                    console.warn(`Sweeper: tier ${ticket.tierId} already at reserved=0 for ticket ${ticket._id}`);
-                }
-            }
+            const claimed = await expireTicketAndReleaseSeat(ticket._id, session);
+            if (claimed) expired++;
 
             if (session) {
                 if (claimed) await session.commitTransaction();
@@ -86,5 +71,41 @@ const expirePendingTickets = async () => {
         }
     }
 
-    return { expired };
+    const repaired = await repairPendingSeatReleases(useTransaction);
+    return { expired, repaired };
+};
+
+/**
+ * Finish seat releases left behind by a crash between expiring the ticket and
+ * decrementing the tier. Historical expired tickets never carry the flag, so
+ * they are not touched.
+ */
+const repairPendingSeatReleases = async (useTransaction) => {
+    const pending = await FoodFestTicket.find({ seatReleasePending: true })
+        .select('_id tierId')
+        .limit(100);
+
+    if (pending.length === 0) return 0;
+
+    console.log(`Sweeper: repairing ${pending.length} unreleased seat(s)`);
+    let repaired = 0;
+
+    for (const ticket of pending) {
+        const session = useTransaction ? await mongoose.startSession() : null;
+
+        try {
+            if (session) session.startTransaction();
+
+            await releaseReservedSeat(ticket, session);
+            if (session) await session.commitTransaction();
+            repaired++;
+        } catch (err) {
+            if (session) await session.abortTransaction().catch(() => {});
+            console.error(`Failed to release seat for ticket ${ticket._id}:`, err);
+        } finally {
+            if (session) session.endSession();
+        }
+    }
+
+    return repaired;
 };

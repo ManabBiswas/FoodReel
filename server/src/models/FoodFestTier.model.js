@@ -36,6 +36,10 @@ const foodFestTierSchema = new mongoose.Schema({
         default: 0,
         min: 0
     },
+    releasedTicketIds: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'FoodFestTicket'
+    }],
     active: {
         type: Boolean,
         default: true

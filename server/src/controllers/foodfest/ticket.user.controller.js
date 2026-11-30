@@ -4,6 +4,7 @@ import FoodFestTicket from "../../models/FoodFestTicket.model.js";
 import paymentService from "../../services/payment.service.js";
 import { verifyTicketPaymentBinding } from "../../services/payment.verification.js";
 import { finalizeTicketPayment } from "../../services/foodfest.ticket.service.js";
+import { expireTicketAndReleaseSeat } from "../../services/foodfest.seat.service.js";
 import { supportsTransactions } from "../../services/transactionSupport.js";
 import { serverFail } from "../../utils/apiError.js";
 import mongoose from "mongoose";
@@ -152,18 +153,10 @@ export const purchaseTicket = async (req, res) => {
             ticket.paymentDetails.razorpayAmount = razorpayOrder.amount;
             await ticket.save();
         } catch (gatewayErr) {
-            // Release the reserved ticket
+            // Release the reserved ticket; the same helper the sweeper uses
+            // keeps this path idempotent if it is retried after a crash.
             try {
-                const claimed = await FoodFestTicket.findOneAndUpdate(
-                    { _id: ticket._id, status: 'pending_payment' },
-                    { $set: { status: 'expired' } }
-                );
-                if (claimed) {
-                    await FoodFestTier.updateOne(
-                        { _id: tierId, reserved: { $gte: 1 } },
-                        { $inc: { reserved: -1 } }
-                    );
-                }
+                await expireTicketAndReleaseSeat(ticket._id);
             } catch (releaseErr) {
                 console.error(`Failed to release reservation for ticket ${ticket._id}:`, releaseErr);
             }

@@ -22,6 +22,11 @@ const foodFestTicketSchema = new mongoose.Schema({
         default: 'pending_payment',
         required: true
     },
+    // Set when a ticket is expired but its tier seat may not have been returned yet. The sweeper repairs any ticket still carrying this flag.
+    seatReleasePending: {
+        type: Boolean,
+        default: false
+    },
     qrToken: {
         type: String,
         unique: true,
@@ -72,5 +77,10 @@ const foodFestTicketSchema = new mongoose.Schema({
 
   foodFestTicketSchema.index({ eventId: 1, status: 1 });
   foodFestTicketSchema.index({ user: 1, eventId: 1 });
+  // Only crashed releases carry the flag, so index just those.
+  foodFestTicketSchema.index(
+      { seatReleasePending: 1 },
+      { partialFilterExpression: { seatReleasePending: true } }
+  );
 
 export default mongoose.model('FoodFestTicket', foodFestTicketSchema);
