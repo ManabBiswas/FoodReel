@@ -45,5 +45,10 @@ const foodFestCheckInSchema = new mongoose.Schema({
 foodFestCheckInSchema.index({ eventId: 1, timestamp: -1 });
 foodFestCheckInSchema.index({ ticketId: 1 });
 foodFestCheckInSchema.index({ zoneId: 1 });
+// Rejected scans are audit noise; admissions and releases stay forever. A partial TTL keeps the rejection log bounded without touching entry records.
+foodFestCheckInSchema.index(
+    { timestamp: 1 },
+    { expireAfterSeconds: 60 * 60 * 24 * 30, partialFilterExpression: { action: 'reject' } }
+);
 
 export default mongoose.model('FoodFestCheckIn', foodFestCheckInSchema);

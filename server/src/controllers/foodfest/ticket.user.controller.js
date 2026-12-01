@@ -11,9 +11,14 @@ import mongoose from "mongoose";
 
 export const browseEvents = async (req, res) => {
     try {
+        // Same 100-row cap as the pagination clamp in app.js: a public list must never return the whole collection.
+        const limit = Math.max(1, Math.min(parseInt(req.query?.limit, 10) || 100, 100));
+        const skip = Math.max(parseInt(req.query?.skip, 10) || 0, 0);
         const events = await FoodFestEvent.find({ status: 'published' })
             .select('name description venue startTime endTime bannerImage')
-            .sort({ startTime: 1 });
+            .sort({ startTime: 1 })
+            .skip(skip)
+            .limit(limit);
         
         res.status(200).json({ success: true, events });
     } catch (error) {
@@ -38,7 +43,7 @@ export const getEventDetails = async (req, res) => {
         .lean();
         if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
-        const tiers = await FoodFestTier.find({ eventId, active: true });
+        const tiers = await FoodFestTier.find({ eventId, active: true }).limit(100);
         
         res.status(200).json({ 
             success: true, 
@@ -290,9 +295,15 @@ export const verifyTicketPayment = async (req, res) => {
 export const getMyTickets = async (req, res) => {
     try {
         const userId = req.user._id;
+        // Newest first so the 100-row cap hides the oldest tickets, not the ones the customer just bought.
+        const limit = Math.max(1, Math.min(parseInt(req.query?.limit, 10) || 100, 100));
+        const skip = Math.max(parseInt(req.query?.skip, 10) || 0, 0);
         const tickets = await FoodFestTicket.find({ user: userId })
             .populate('eventId', 'name startTime endTime')
-            .populate('tierId', 'name price');
+            .populate('tierId', 'name price')
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(limit);
         
         res.status(200).json({ success: true, tickets });
     } catch (error) {

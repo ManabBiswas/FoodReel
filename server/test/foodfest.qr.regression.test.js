@@ -158,6 +158,14 @@ test('finalizeTicketPayment reports success, not ok', () => {
     assert.match(src, /return \{ success: true, ticket \}/);
 });
 
+test('rejected check-in scans expire but admissions are kept', async () => {
+    const FoodFestCheckIn = (await import('../src/models/FoodFestCheckIn.model.js')).default;
+    const ttl = FoodFestCheckIn.schema.indexes().find(([, opts]) => opts.expireAfterSeconds);
+    assert.ok(ttl, 'rejected scans need a TTL or the audit log grows forever');
+    assert.equal(ttl[0].timestamp, 1);
+    assert.equal(ttl[1].partialFilterExpression.action, 'reject', 'admissions and releases must never expire');
+});
+
 // ---------- 4. tokenVersion is honoured everywhere ----------
 
 test('every auth surface checks tokenVersion', () => {

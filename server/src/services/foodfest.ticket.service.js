@@ -26,6 +26,22 @@ import { emitTicketSold } from "./foodfest.socket.service.js";
 export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signature, session = null) => {
     const ownsTransaction = !session;
 
+    // The QR upload is a network call. Prepare it before the transaction so a
+    // slow ImageKit can never hold the ticket/inventory transaction open. The
+    // claim below is still authoritative; if it loses, the image is unused.
+    let qr = null;
+    const pending = await FoodFestTicket.findOne({
+        "paymentDetails.razorpayOrderId": razorpayOrderId,
+        status: "pending_payment",
+    }).lean();
+    if (pending) {
+        const event = await FoodFestEvent.findById(pending.eventId).lean();
+        if (event) {
+            const qrToken = qrService.generateQRToken(pending._id, event._id, event.endTime);
+            qr = { qrToken, qrImageUrl: await qrService.createQRImage(qrToken) };
+        }
+    }
+
     let tx = session;   // Will be null if !ownsTransaction 
     if (ownsTransaction && (await supportsTransactions())) {
         tx = await mongoose.startSession();
@@ -120,24 +136,28 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
             throw new Error("Ticket tier not found while finalising payment");
         }
 
-        // 3. Generate the QR. Inside the transaction so a QR failure rolls the
-        //    whole thing back rather than leaving a valid ticket with no QR.
+        // 3. Attach the QR prepared before the transaction.
         const event = await FoodFestEvent.findById(ticket.eventId).session(tx);
         if (!event) {
             throw new Error("Event not found while finalising ticket payment");
         }
 
-        const qrToken = qrService.generateQRToken(ticket._id, event._id, event.endTime);
-        const qrImageUrl = await qrService.createQRImage(qrToken);
+        // The pre-read normally prepared this. Fall back to an in-transaction
+        // upload only if it did not, so a valid ticket is never left without a
+        // QR; this path is not expected in normal operation.
+        if (!qr) {
+            const qrToken = qrService.generateQRToken(ticket._id, event._id, event.endTime);
+            qr = { qrToken, qrImageUrl: await qrService.createQRImage(qrToken) };
+        }
 
-        ticket.qrToken = qrToken;
-        ticket.qrImageUrl = qrImageUrl;
+        ticket.qrToken = qr.qrToken;
+        ticket.qrImageUrl = qr.qrImageUrl;
         await ticket.save({ session: tx });
 
         if (ownsTxn) await tx.commitTransaction();
 
         // 4. Confirmation email is non-blocking and OUTSIDE the transaction
-        sendTicketConfirmation(ticket, event, qrImageUrl);
+        sendTicketConfirmation(ticket, event, qr.qrImageUrl);
 
         // Live inventory push, same non-blocking treatment as the email: a failed socket write must never turn a paid ticket into an error.
         emitTicketSold(event._id, { tierId: ticket.tierId });

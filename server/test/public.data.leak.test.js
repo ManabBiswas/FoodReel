@@ -94,6 +94,44 @@ test('public event detail hides organizer notes, revenue stats and GPS', needsDb
     assert.equal(payload.event.venue.gpsLoc, undefined);
 });
 
+test('public event browse and ticket history are bounded', needsDb, async () => {
+    const now = Date.now();
+    const organizer = new mongoose.Types.ObjectId();
+    const events = await FoodFestEvent.insertMany(
+        Array.from({ length: 101 }, (_, i) => ({
+            name: `Fest ${i}`,
+            venue: { address: '1 Main St', city: 'Pune' },
+            startTime: new Date(now + 3600000 + i),
+            endTime: new Date(now + 7200000 + i),
+            salesStart: new Date(now - 3600000),
+            salesEnd: new Date(now + 1800000),
+            organizer,
+            status: 'published'
+        }))
+    );
+
+    const browsed = await call(ticketController.browseEvents);
+    assert.equal(browsed.statusCode, 200);
+    assert.equal(browsed.payload.events.length, 100, 'browse must not return the whole collection');
+
+    const user = new mongoose.Types.ObjectId();
+    await FoodFestTicket.insertMany(events.map((event) => ({
+        eventId: event._id,
+        tierId: new mongoose.Types.ObjectId(),
+        user,
+        status: 'valid',
+        priceAtPurchase: 100
+    })));
+
+    const mine = await call(ticketController.getMyTickets, { user: { _id: user } });
+    assert.equal(mine.statusCode, 200);
+    assert.equal(mine.payload.tickets.length, 100, 'ticket history must not return the whole collection');
+    assert.ok(
+        mine.payload.tickets[0].createdAt >= mine.payload.tickets[99].createdAt,
+        'the cap must hide the oldest tickets, not the newest'
+    );
+});
+
 test('public food feed hides other users\' likes and raw comments', needsDb, async () => {
     const me = await makeUser('Me');
     const other = await makeUser('Other');
