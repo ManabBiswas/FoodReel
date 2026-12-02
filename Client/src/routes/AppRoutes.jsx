@@ -1,34 +1,36 @@
 import React, { Suspense, lazy } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Home from '../pages/Home'
-import Search from '../pages/Search'
-import UserRegister from '../pages/User/UserRegister'
-import UserLogin from '../pages/User/UserLogin'
-import PartnerRegister from '../pages/FoodPartner/PartnerRegister'
-import PartnerLogin from '../pages/FoodPartner/PartnerLogin'
-import ForgotPassword from '../pages/ForgotPassword'
-import ResetPassword from '../pages/ResetPassword'
-import PartnerProfile from '../pages/FoodPartner/PartnerProfile'
-import CreateFood from '../pages/FoodPartner/CreateFood'
-import OrderDetail from '../pages/FoodPartner/OrderDetail'
-import UserProfile from '../pages/User/UserProfile'
-import ProfileSettings from '../pages/User/ProfileSettings'
-import OrderHistory from '../pages/OrderHistory'
-import Checkout from '../pages/Checkout'
-import CartPage from '../pages/CartPage'
-import OrderConfirmation from '../pages/OrderConfirmation'
-import OrderTracking from '../pages/OrderTracking'
-import ErrorPage from '../pages/404'
-import WorkingProgress from '../pages/WorkingProgress'
-import Reel from '../pages/Reel'
-import CreatePost from '../pages/User/CreatePost'
-import About from '../pages/About'
-import Contact from '../pages/Contact'
-import AdminPage from '../pages/Admin/AdminPage'
 import { useAuth } from '../hooks/useAuth'
 import FoodReelLogo from '../assets/logo.png'
 
-// Lazy-loaded components for code splitting so heavy components are only loaded when needed. This improves initial load time and performance.
+// Route-level code splitting: only the landing page ships in the initial
+// bundle. Everything else — including the PDF/receipt and chart libraries —
+// loads with the page that needs it.
+const Search = lazy(() => import('../pages/Search'))
+const UserRegister = lazy(() => import('../pages/User/UserRegister'))
+const UserLogin = lazy(() => import('../pages/User/UserLogin'))
+const PartnerRegister = lazy(() => import('../pages/FoodPartner/PartnerRegister'))
+const PartnerLogin = lazy(() => import('../pages/FoodPartner/PartnerLogin'))
+const ForgotPassword = lazy(() => import('../pages/ForgotPassword'))
+const ResetPassword = lazy(() => import('../pages/ResetPassword'))
+const PartnerProfile = lazy(() => import('../pages/FoodPartner/PartnerProfile'))
+const CreateFood = lazy(() => import('../pages/FoodPartner/CreateFood'))
+const OrderDetail = lazy(() => import('../pages/FoodPartner/OrderDetail'))
+const UserProfile = lazy(() => import('../pages/User/UserProfile'))
+const ProfileSettings = lazy(() => import('../pages/User/ProfileSettings'))
+const OrderHistory = lazy(() => import('../pages/OrderHistory'))
+const Checkout = lazy(() => import('../pages/Checkout'))
+const CartPage = lazy(() => import('../pages/CartPage'))
+const OrderConfirmation = lazy(() => import('../pages/OrderConfirmation'))
+const OrderTracking = lazy(() => import('../pages/OrderTracking'))
+const ErrorPage = lazy(() => import('../pages/404'))
+const WorkingProgress = lazy(() => import('../pages/WorkingProgress'))
+const Reel = lazy(() => import('../pages/Reel'))
+const CreatePost = lazy(() => import('../pages/User/CreatePost'))
+const About = lazy(() => import('../pages/About'))
+const Contact = lazy(() => import('../pages/Contact'))
+const AdminPage = lazy(() => import('../pages/Admin/AdminPage'))
 const Dashboard = lazy(() => import('../pages/FoodPartner/Dashboard'))
 const AdminDashboard = lazy(() => import('../pages/Admin/AdminDashboard'))
 const FoodFestEvents = lazy(() => import('../pages/User/FoodFestEvents'))

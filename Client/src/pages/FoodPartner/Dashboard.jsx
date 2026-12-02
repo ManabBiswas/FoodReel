@@ -21,9 +21,10 @@ import {
 } from 'lucide-react'
 import PromoCodeManager from './PromoCodeManager'
 import { getImageKitThumbnail } from '../../utils/imagekit.utils'
+import { formatNumber } from '../../utils/foodfest'
 
 /* ─── helpers ────────────────────────────────────────────── */
-const fmt = (n) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(n)
+const fmt = formatNumber
 const fmtCur = (n) => `₹${fmt(n)}`
 
 const STATUS_CFG = {

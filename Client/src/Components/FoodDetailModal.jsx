@@ -5,6 +5,7 @@ import { showSuccess, showError, showWarning } from '../utils/toast'
 import { API_ENDPOINTS, axiosConfig } from '../config/Api'
 import { useCart } from '../hooks/useCart'
 import { copyText } from '../utils/clipboard'
+import { formatNumber as formatPrice } from '../utils/foodfest'
 import { Bookmark,Calendar,CheckCircle,Clock,Heart,IndianRupee,Megaphone,Play,ShoppingCart,Sparkles,Star,Tag,User, Volume2,VolumeX,X } from 'lucide-react'
 
 const PROMOTION_LABELS = {
@@ -17,12 +18,6 @@ const PROMOTION_LABELS = {
 
 const reviewerName = (user) =>
   [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || 'User'
-
-const formatPrice = (value) => {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return value
-  return number.toLocaleString('en-IN', { maximumFractionDigits: 2 })
-}
 
 const FoodDetailModal = ({ food, onClose, partnerData: partnerDataProp }) => {
   const [reviews, setReviews] = useState([])

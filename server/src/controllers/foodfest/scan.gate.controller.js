@@ -109,10 +109,16 @@ export const scanTicket = async (req, res) => {
             );
 
             if (!updatedZone) {
-                if (session) await session.abortTransaction();
-                
-                // Revert ticket status (since zone is full)
-                await FoodFestTicket.findByIdAndUpdate(ticketId, { status: 'valid', $unset: { checkedInAt: "", checkedInZoneId: "", checkedInBy: "", checkedInByModel: "" } });
+                if (session) {
+                    // The abort already restored the ticket to valid. Writing it again could undo a second gate that admitted it meanwhile.
+                    await session.abortTransaction();
+                } else {
+                    // No transaction: the status write stands, so undo it — but only while it is still the `used` row this request wrote.
+                    await FoodFestTicket.findOneAndUpdate(
+                        { _id: ticketId, status: 'used', checkedInZoneId: zoneId },
+                        { status: 'valid', $unset: { checkedInAt: "", checkedInZoneId: "", checkedInBy: "", checkedInByModel: "" } }
+                    );
+                }
                 
                 await FoodFestCheckIn.create([{
                     ticketId, zoneId, eventId,

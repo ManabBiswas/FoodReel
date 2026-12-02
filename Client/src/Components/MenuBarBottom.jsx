@@ -1,12 +1,8 @@
 import React from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Film } from 'lucide-react'
+import { Film, House, Plus, Handshake, CircleUserRound } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { useUserType } from '../hooks/useAuth'
-import { CgProfile } from 'react-icons/cg'
-import { FaPlus } from 'react-icons/fa6'
-import { GrHomeRounded } from 'react-icons/gr'
-import { MdOutlineHandshake } from 'react-icons/md'
 
 const MenuBarBottom = () => {
   const location = useLocation()
@@ -18,7 +14,7 @@ const MenuBarBottom = () => {
     {
       path: '/',
       label: 'Home',
-      icon: <GrHomeRounded className="h-4 w-4 text-amber-50" />
+      icon: <House className="h-4 w-4 text-amber-50" />
     },
     {
       path: '/reels',
@@ -30,7 +26,7 @@ const MenuBarBottom = () => {
         ? (isPartner ? '/CreateFood' : '/create-post')
         : '/login',
       label: 'Create',
-      icon: <FaPlus className="h-4 w-4 text-amber-50" />
+      icon: <Plus className="h-4 w-4 text-amber-50" />
     },
     {
       path: isAuthenticated
@@ -38,8 +34,8 @@ const MenuBarBottom = () => {
         : '/login',
       label: isPartner ? 'Partner' : 'Profile',
       icon: isPartner
-        ? <MdOutlineHandshake className="h-4 w-4 text-amber-50" />
-        : <CgProfile className="h-4 w-4 text-amber-50" />
+        ? <Handshake className="h-4 w-4 text-amber-50" />
+        : <CircleUserRound className="h-4 w-4 text-amber-50" />
     }
   ]
 

@@ -8,6 +8,10 @@
   command = "npm run build"
   publish = "dist"
 
+[build.environment]
+  # Same version as CI and Render; Vite 7 needs at least 22.12.0.
+  NODE_VERSION = "22.12.0"
+
 # Hashed asset filenames are immutable, so they can be cached indefinitely.
 [[headers]]
   for = "/assets/*"

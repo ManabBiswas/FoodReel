@@ -129,7 +129,6 @@ Folder and file tree (abbreviated; `docs/` and local-only files omitted):
 FoodReel/
 │
 ├── README.md                     # Project overview, setup, and API docs
-├── nextmove.md                   # Status: done, blocked, next (local working doc; no secrets)
 │
 ├── docs/                         # Versioned docs (see Documentation below)
 │   └── architecture/
@@ -214,7 +213,7 @@ These are the pieces I'd defend in a cold review. Each is in this repo — read 
 3. **Single-vendor rule.** All items in one order must belong to one restaurant — mixed carts and mixed-kabab orders are impossible by construction (`order.controller.js`).
 4. **Idempotency everywhere money moves.** `POST /api/cart/checkout` and payment creation run under server-side idempotency keys (`services/idempotency.js`); Razorpay webhooks are deduplicated via stored events (`paymentWebhookEvent.model.js`) so a retried ping can't double-count.
 5. **Cancellation ≠ one rule.** A user's own cancellation auto-refunds; a *partner* cancellation requires admin approval (`services/refund.policy.js`, `cancelRequest.policy.js`) — because automatic refunds for partner-driven cancels are a fraud channel.
-6. **Untrusted input by default.** `helmet`, an origin allowlist, mongo-sanitize on body/params, xss on input (passwords exempted), a coupon-attempt rate limiter, and order-availability checks — all regression-tested in `server/test/` (472 tests passing).
+6. **Untrusted input by default.** `helmet`, an origin allowlist, mongo-sanitize on body/params, xss on input (passwords exempted), a coupon-attempt rate limiter, and order-availability checks — all regression-tested in `server/test/` (531 tests passing).
 7. **Indian phone numbers, one truth.** Delivery addresses require a 10-digit Indian mobile (`^[6-9]\d{9}$`); `+91` / leading `0` on input are normalized to 10 digits before storage (`user.controller.js`). Saved cards re-validate.
 8. **Realtime without fragility.** Socket.IO rooms keyed `event:<eventId>` serve food fest events; a boot-time ticket sweeper expires abandoned tickets without waiting for a cron (`foodfest.socket.service.js`, `foodfest.sweeper.js`).
 9. **Startup that fails loud.** Missing required env → the process exits before listening; `/health` reports Mongo state; SIGTERM triggers a bounded graceful shutdown.
@@ -226,12 +225,12 @@ FoodReel keeps its documentation under `docs/`.
 
 ### Versioned docs
 
-Only these five documents are committed. The rest of `docs/` stays local; `.gitignore` excludes `*.md` apart from the files below.
+Only these four documents are committed. The rest of `docs/` stays local; `.gitignore` excludes `*.md` apart from the files below.
 
 | I want to... | Go to |
 |--------------|-------|
 | Set the project up and run it | [README.md](#local-setup) (this file) |
-| See what's done, blocked, and next | [nextmove.md](nextmove.md) |
+| See what's done, blocked, and next | [Next steps / TODO](#next-steps--todo) |
 | Set up the React frontend | [Client/README.md](Client/README.md) |
 | Understand business logic and monetization | [docs/architecture/BUSINESS_MODEL.md](docs/architecture/BUSINESS_MODEL.md) |
 | Understand the content-type system (food vs advertisement) | [docs/architecture/FOOD_VS_ADVERTISEMENT_SYSTEM.md](docs/architecture/FOOD_VS_ADVERTISEMENT_SYSTEM.md) |
@@ -240,7 +239,6 @@ Only these five documents are committed. The rest of `docs/` stays local; `.giti
 ```text
 FoodReel/
 ├── README.md
-├── nextmove.md
 ├── Client/
 │   ├── README.md
 │   └── src/          # React app (components, pages, contexts, hooks, config, utils)
@@ -258,11 +256,11 @@ FoodReel/
 
 ## Local setup
 
-You need Node.js 20 or newer, npm or yarn, and a MongoDB instance (local or Atlas).
+You need Node.js 22.12 or newer, npm or yarn, and a MongoDB instance (local or Atlas).
 
 ### 1) Prerequisites
 
-- Node.js 20 or newer and npm (or yarn). Express 5 and bcrypt 6 require it.
+- Node.js 22.12 or newer and npm (or yarn). Express 5 and bcrypt 6 require it.
 - MongoDB connection string
 - ImageKit account (optional; the project uses it by default)
 
@@ -499,16 +497,12 @@ I build and ship full-stack web applications — not presentations about them. T
 
 **How to reach me:** use the contact form on the [live site](https://foodreel-watch.netlify.app/contact-us). Tell me what you're building, who it's for, and when you'd like to launch; I'll reply by email with what I can do, what I'd need first, and a realistic timeline. If you'd like to evaluate me before that, the fastest route is the [Anatomy of the tricky parts](#anatomy-of-the-tricky-parts) section above — then pick any file in `server/src/services/` and read it.
 
-**For future collaborators / contributors:** the [Working notes](nextmove.md) file shows how I track work — done, blocked, next, with one-line verification notes. Open an issue before large changes; for small fixes, a PR with a clear description is fine.
+**For future collaborators / contributors:** the [Next steps / TODO](#next-steps--todo) section tracks what is done, blocked and next. Open an issue before large changes; for small fixes, a PR with a clear description is fine.
 
 ## Next steps / TODO
 
 ### High priority
 
-- [ ] Commit the current polish/coupon/quick-checkout batch (see local working notes)
-- [ ] Wire topbar search icon to a server-backed `/search` page (plan approved; not started)
-- [ ] Stall display system — decide upvote eligibility, review gating, and live-rating scope, then build
-- [ ] `useEventSocket` realtime layer on existing `event:<eventId>` Socket.IO rooms
 - [ ] Razorpay sandbox round-trip (needs test-mode credentials)
 - [ ] Migration plan: production Atlas traffic; whether orders/payments move or launch fresh
 
@@ -529,7 +523,8 @@ I build and ship full-stack web applications — not presentations about them. T
 
 - **Completed:** coupon system end-to-end (cart + reel quick checkout), address-phone validation, partner min-order-value and scoped coupons, reel order flow, FoodFest tickets/stall applications, admin/partner dashboard theme, full test suite, CI pipeline
 - **Completed:** COD and Razorpay consumption of coupons, immutable order snapshots, redemption release on cancellation
-- **In progress:** reel quick checkout polish, search page, stall display system
+- **Completed:** server-backed food search, stall display with reviews/upvotes, realtime event socket layer, multi-organizer co-organizers, audit hardening across payments, webhooks, carts, admin deletes and FoodFest gate scans
+- **In progress:** none
 - **Blocked:** Razorpay live round-trip (credentials), production migration, admin visual check
 
 ---
@@ -537,8 +532,8 @@ I build and ship full-stack web applications — not presentations about them. T
 ## Documentation notes
 
 **Version control policy**
-- `.gitignore` ignores `*.md`, with exceptions for `README.md`, `Client/README.md`, `nextmove.md`, `docs/architecture/BUSINESS_MODEL.md`, and `docs/architecture/FOOD_VS_ADVERTISEMENT_SYSTEM.md`.
-- Only those five files are committed. The wider `docs/` tree (audits, checklists, updates) stays local, so this README does not link to it.
+- `.gitignore` ignores `*.md`, with exceptions for `README.md`, `Client/README.md`, `docs/architecture/BUSINESS_MODEL.md`, and `docs/architecture/FOOD_VS_ADVERTISEMENT_SYSTEM.md`.
+- Only those four files are committed. The wider `docs/` tree (audits, checklists, updates) stays local, so this README does not link to it.
 - To version the audits and roadmap, remove the `*.md` rule (or add a `!docs/**/*.md` negation) in `.gitignore` and commit them.
 
 ---

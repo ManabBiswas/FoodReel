@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Check, Copy, ExternalLink, Sparkles, Tag } from 'lucide-react'
 import { showWarning } from '../utils/toast'
 import { copyText } from '../utils/clipboard'
+import { formatNumber as formatPrice } from '../utils/foodfest'
 
 const PROMOTION_LABELS = {
   discount: 'Discount',
@@ -9,12 +10,6 @@ const PROMOTION_LABELS = {
   combo: 'Combo deal',
   seasonal: 'Seasonal special',
   announcement: 'Announcement'
-}
-
-const formatPrice = (value) => {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return value
-  return number.toLocaleString('en-IN', { maximumFractionDigits: 2 })
 }
 
 const ReelAdContent = ({ ad, onAdClick }) => {

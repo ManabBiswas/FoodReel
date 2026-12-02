@@ -6,7 +6,7 @@ import FoodFestTicket from "../../models/FoodFestTicket.model.js";
 import FoodFestCheckIn from "../../models/FoodFestCheckIn.model.js";
 import FoodFestStallApplication from "../../models/FoodFestStallApplication.model.js";
 import { decideApplication } from "./application.admin.controller.js";
-import "../../models/user.Model.js";
+import userModel from "../../models/user.Model.js";
 import { serverFail } from "../../utils/apiError.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
 
@@ -47,8 +47,8 @@ const findOwnedEvent = async (userId, eventId) => {
 
     const event = await FoodFestEvent.findOne({
         _id: eventId,
-        organizer: userId,
-        organizerType: 'user'
+        organizerType: 'user',
+        $or: [{ organizer: userId }, { coOrganizers: userId }]
     });
     if (!event) return fail(404, "Event not found");
     if (!event.organizerAccess) {
@@ -139,8 +139,8 @@ const capacityWarnings = (zones, tiers, venueCapacity) => {
 export const listMyEvents = async (req, res) => {
     try {
         const events = await FoodFestEvent.find({
-            organizer: req.user._id,
-            organizerType: 'user'
+            organizerType: 'user',
+            $or: [{ organizer: req.user._id }, { coOrganizers: req.user._id }]
         }).sort({ startTime: 1, createdAt: -1 });
 
         res.status(200).json({ success: true, events });
@@ -158,6 +158,7 @@ export const getMyEvent = async (req, res) => {
         }
 
         const { event } = access;
+        await event.populate('coOrganizers', 'email');
         const [tiers, zones, summary] = await Promise.all([
             FoodFestTier.find({ eventId: event._id }).sort({ price: 1 }),
             FoodFestZone.find({ eventId: event._id }).sort({ name: 1 }),
@@ -187,8 +188,55 @@ export const updateMyEvent = async (req, res) => {
         }
 
         const updates = pickFields(req.body, EVENT_UPDATABLE);
-        if (Object.keys(updates).length === 0) {
+        const hasCoOrganizers = req.body.coOrganizers !== undefined;
+        if (Object.keys(updates).length === 0 && !hasCoOrganizers) {
             return res.status(400).json({ success: false, message: "No updatable fields provided" });
+        }
+
+        // shortcut: co-organizers share the pre-live event-edit window; split
+        // this into its own endpoint if they must change during a live event.
+        if (hasCoOrganizers) {
+            if (String(event.organizer) !== String(req.user._id)) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Only the event creator can change co-organizers"
+                });
+            }
+
+            const emails = Array.isArray(req.body.coOrganizers)
+                ? [...new Set(req.body.coOrganizers.map((email) => String(email).trim().toLowerCase()).filter(Boolean))]
+                : null;
+            if (!emails || emails.length > 10) {
+                return res.status(400).json({
+                    success: false,
+                    message: "coOrganizers must be an array of up to 10 email addresses"
+                });
+            }
+
+            if (emails.length === 0) {
+                event.coOrganizers = [];
+            } else {
+                const escaped = emails.map((email) => email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+                const users = await userModel.find({
+                    $or: escaped.map((email) => ({ email: { $regex: `^${email}$`, $options: 'i' } }))
+                }).select('_id email');
+
+                const found = new Set(users.map((user) => user.email.toLowerCase()));
+                const missing = emails.filter((email) => !found.has(email));
+                if (missing.length > 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `No registered user found for: ${missing.join(', ')}`
+                    });
+                }
+                if (users.some((user) => String(user._id) === String(event.organizer))) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "The event creator is already an organizer"
+                    });
+                }
+                event.coOrganizers = users.map((user) => user._id);
+            }
         }
 
         if (updates.venue) {

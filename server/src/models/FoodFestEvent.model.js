@@ -62,10 +62,16 @@ const foodFestEventSchema = new mongoose.Schema({
         type: String,
         trim: true
     },
+    // Extra users who can manage the event alongside its creator. They share
+    // the same powers as the organizer; there are no role tiers yet.
+    coOrganizers: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+    }],
     // A user-hosted event only becomes manageable by its organizer after an
     // admin grants access. Approval grants it automatically; an admin can
     // revoke or restore it later from the Events tab.
-    organizerAccess: {  // TODO: for multiple organizers, this should be an array
+    organizerAccess: { // TODO: for multiple organizers with role base
         type: Boolean,
         default: false
     },

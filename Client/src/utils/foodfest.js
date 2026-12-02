@@ -16,6 +16,13 @@ const inr = new Intl.NumberFormat('en-IN', {
 
 export const formatCurrency = (value) => inr.format(Number(value) || 0)
 
+// use format the number in diff component
+export const formatNumber = (value, maximumFractionDigits = 2) => {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return value
+  return new Intl.NumberFormat('en-IN', { maximumFractionDigits }).format(number)
+}
+
 export const formatDate = (value) => {
   if (!value) return ''
   const date = new Date(value)

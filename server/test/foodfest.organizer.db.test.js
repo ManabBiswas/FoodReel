@@ -245,6 +245,86 @@ test('event edits are blocked once live and invalid windows are rejected', needs
     assert.match(bad.payload.message, /startTime must be before endTime/);
 });
 
+test('co-organizers can manage the event but cannot change the co-organizer list', needsDb, async () => {
+    const coOrganizer = await User.create({
+        firstName: 'Ravi',
+        lastName: 'Kumar',
+        email: 'co-organizer@example.com',
+        password: 'not-used-in-tests'
+    });
+    const event = await makeEvent({ coOrganizers: [coOrganizer._id] });
+
+    const listed = await call(organizer.listMyEvents, { user: { _id: coOrganizer._id } });
+    assert.equal(listed.statusCode, 200);
+    assert.deepEqual(listed.payload.events.map((item) => item.name), ['Test FoodFest']);
+
+    const detail = await call(organizer.getMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(detail.statusCode, 200);
+    assert.equal(detail.payload.event.coOrganizers[0].email, 'co-organizer@example.com');
+
+    const updated = await call(organizer.updateMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) },
+        body: { description: 'Changed by co-organizer' }
+    });
+    assert.equal(updated.statusCode, 200);
+
+    const denied = await call(organizer.updateMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) },
+        body: { description: 'Should not save', coOrganizers: [] }
+    });
+    assert.equal(denied.statusCode, 403);
+    assert.equal(
+        (await FoodFestEvent.findById(event._id)).description,
+        'Changed by co-organizer'
+    );
+});
+
+test('the event creator can set co-organizers by email', needsDb, async () => {
+    const creator = await User.create({
+        firstName: 'Meera',
+        lastName: 'Shah',
+        email: 'creator@example.com',
+        password: 'not-used-in-tests'
+    });
+    const coOrganizer = await User.create({
+        firstName: 'Ravi',
+        lastName: 'Kumar',
+        email: 'Ravi@Example.com',
+        password: 'not-used-in-tests'
+    });
+    const event = await makeEvent({ organizer: creator._id });
+
+    const added = await call(organizer.updateMyEvent, {
+        user: { _id: creator._id },
+        params: { eventId: String(event._id) },
+        body: { coOrganizers: ['ravi@example.com'] }
+    });
+    assert.equal(added.statusCode, 200);
+    assert.equal(
+        String((await FoodFestEvent.findById(event._id)).coOrganizers[0]),
+        String(coOrganizer._id)
+    );
+
+    const unknown = await call(organizer.updateMyEvent, {
+        user: { _id: creator._id },
+        params: { eventId: String(event._id) },
+        body: { coOrganizers: ['nobody@example.com'] }
+    });
+    assert.equal(unknown.statusCode, 400);
+
+    const self = await call(organizer.updateMyEvent, {
+        user: { _id: creator._id },
+        params: { eventId: String(event._id) },
+        body: { coOrganizers: ['creator@example.com'] }
+    });
+    assert.equal(self.statusCode, 400);
+});
+
 test('an organizer can create, edit, pause and delete ticket tiers', needsDb, async () => {
     const event = await makeEvent();
 

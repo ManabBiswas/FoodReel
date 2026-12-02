@@ -3,6 +3,7 @@ import axios from 'axios'
 import { Loader2, Save, MapPin, CalendarDays } from 'lucide-react'
 import { showSuccess, showError } from '../../utils/toast'
 import { API_ENDPOINTS } from '../../config/Api'
+import { useAuth } from '../../hooks/useAuth'
 
 const toLocalInput = (value) => {
   if (!value) return ''
@@ -23,7 +24,8 @@ const toForm = (event) => ({
   endTime: toLocalInput(event?.endTime),
   salesStart: toLocalInput(event?.salesStart),
   salesEnd: toLocalInput(event?.salesEnd),
-  bannerImage: event?.bannerImage || ''
+  bannerImage: event?.bannerImage || '',
+  coOrganizers: (event?.coOrganizers || []).map((entry) => entry?.email || entry).join(', ')
 })
 
 const inputClass =
@@ -34,6 +36,8 @@ const labelClass =
 const EventSettingsForm = ({ event, onSaved, disabled }) => {
   const [form, setForm] = useState(() => toForm(event))
   const [saving, setSaving] = useState(false)
+  const { currentUser } = useAuth()
+  const isCreator = Boolean(event?.organizer) && String(event.organizer) === String(currentUser?._id)
 
   useEffect(() => {
     setForm(toForm(event))
@@ -68,7 +72,15 @@ const EventSettingsForm = ({ event, onSaved, disabled }) => {
           endTime: form.endTime,
           salesStart: form.salesStart,
           salesEnd: form.salesEnd,
-          bannerImage: form.bannerImage.trim()
+          bannerImage: form.bannerImage.trim(),
+          ...(isCreator
+            ? {
+                coOrganizers: form.coOrganizers
+                  .split(',')
+                  .map((email) => email.trim())
+                  .filter(Boolean)
+              }
+            : {})
         },
         { withCredentials: true }
       )
@@ -233,6 +245,23 @@ const EventSettingsForm = ({ event, onSaved, disabled }) => {
             className={inputClass}
             placeholder="https://..."
           />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="organizer-co-organizers">Co-organizers</label>
+          <input
+            id="organizer-co-organizers"
+            value={form.coOrganizers}
+            onChange={setField('coOrganizers')}
+            className={inputClass}
+            placeholder="teammate@example.com, ops@example.com"
+            disabled={!isCreator}
+          />
+          <p className="mt-1.5 font-sans text-xs leading-relaxed text-[var(--color-text-muted)]">
+            {isCreator
+              ? 'Comma-separated emails of registered users. Co-organizers get the same event tools as you.'
+              : 'Only the event creator can change co-organizers.'}
+          </p>
         </div>
 
         <button

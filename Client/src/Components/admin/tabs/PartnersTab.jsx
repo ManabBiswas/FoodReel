@@ -23,6 +23,7 @@ const PartnersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) =>
     } finally { setLoading(false) }
   }, [navigate, setError])
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { fetchPartners(page, search) }, [page, fetchPartners])
 
   const handleSearch = () => { setPage(1); fetchPartners(1, search) }

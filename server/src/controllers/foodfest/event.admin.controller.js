@@ -4,6 +4,9 @@ import FoodFestZone from "../../models/FoodFestZone.model.js";
 import FoodFestTier from "../../models/FoodFestTier.model.js";
 import FoodFestTicket from "../../models/FoodFestTicket.model.js";
 import FoodFestCheckIn from "../../models/FoodFestCheckIn.model.js";
+import FoodFestStallApplication from "../../models/FoodFestStallApplication.model.js";
+import FoodFestStallReview from "../../models/FoodFestStallReview.model.js";
+import EventProposal from "../../models/EventProposal.model.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
 import mongoose from "mongoose";
 
@@ -167,15 +170,33 @@ export const deleteEvent = async (req, res) => {
             });
         }
 
+        // Check-ins are the gate audit trail. Deleting the event would make
+        // them unreadable, so refuse like deleteZone does; use cancelled status.
+        const checkIns = await FoodFestCheckIn.countDocuments({ eventId });
+        if (checkIns > 0) {
+            return res.status(409).json({
+                success: false,
+                message: `Cannot delete: ${checkIns} check-in(s) are part of the gate audit trail. Mark the event cancelled instead.`
+            });
+        }
+
         const event = await FoodFestEvent.findByIdAndDelete(eventId);
         if (!event) {
             return res.status(404).json({ success: false, message: "Event not found" });
         }
-        // Cascade delete zones and tiers
+        // Cascade delete zones, tiers, stalls and their reviews. Stall rows are
+        // only reachable through the event, so leaving them behind helps nobody.
         await FoodFestZone.deleteMany({ eventId });
         await FoodFestTier.deleteMany({ eventId });
+        const stalls = await FoodFestStallApplication.find({ eventId }).select('_id').lean();
+        if (stalls.length > 0) {
+            await FoodFestStallReview.deleteMany({ stall: { $in: stalls.map((s) => s._id) } });
+        }
+        await FoodFestStallApplication.deleteMany({ eventId });
+        // A proposal is user history; keep it, but drop the dead event link.
+        await EventProposal.updateMany({ eventId }, { $unset: { eventId: 1 } });
 
-        res.status(200).json({ success: true, message: "Event and associated zones/tiers deleted successfully" });
+        res.status(200).json({ success: true, message: "Event and associated data deleted successfully" });
     } catch (error) {
         serverFail(res, error);
     }

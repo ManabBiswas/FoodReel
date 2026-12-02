@@ -7,6 +7,8 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.NODE_ENV = 'test';
+// qrService captures this at import time; without it the gate cannot mint a token.
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'foodfest-admin-test-secret';
 
 const mongoose = (await import('mongoose')).default;
 mongoose.set('strictQuery', true);
@@ -41,13 +43,17 @@ const {
     listTiers,
     createZone,
     createTier,
-    updateTier
+    updateTier,
+    deleteEvent
 } = await import('../src/controllers/foodfest/event.admin.controller.js');
 const { scanTicket } = await import('../src/controllers/foodfest/scan.gate.controller.js');
 const FoodFestEvent = (await import('../src/models/FoodFestEvent.model.js')).default;
 const FoodFestZone = (await import('../src/models/FoodFestZone.model.js')).default;
 const FoodFestTier = (await import('../src/models/FoodFestTier.model.js')).default;
 const FoodFestCheckIn = (await import('../src/models/FoodFestCheckIn.model.js')).default;
+const FoodFestStallApplication = (await import('../src/models/FoodFestStallApplication.model.js')).default;
+const FoodFestStallReview = (await import('../src/models/FoodFestStallReview.model.js')).default;
+const EventProposal = (await import('../src/models/EventProposal.model.js')).default;
 
 beforeEach(async () => {
     if (!connected) return;
@@ -55,7 +61,10 @@ beforeEach(async () => {
         FoodFestZone.deleteMany({}),
         FoodFestTier.deleteMany({}),
         FoodFestEvent.deleteMany({}),
-        FoodFestCheckIn.deleteMany({})
+        FoodFestCheckIn.deleteMany({}),
+        FoodFestStallApplication.deleteMany({}),
+        FoodFestStallReview.deleteMany({}),
+        EventProposal.deleteMany({})
     ]);
 });
 
@@ -201,4 +210,66 @@ test('a tier cannot shrink below sold + reserved', needsDb, async () => {
 
     assert.equal(allowed.statusCode, 200);
     assert.equal(allowed.payload.tier.quantity, 6);
+});
+
+test('deleting an event refuses when check-ins would be orphaned', needsDb, async () => {
+    const event = await makeEvent();
+    await FoodFestCheckIn.create({
+        ticketId: new mongoose.Types.ObjectId(),
+        zoneId: new mongoose.Types.ObjectId(),
+        eventId: event._id,
+        gateStaffId: new mongoose.Types.ObjectId(),
+        gateStaffModel: 'Admin',
+        action: 'admit'
+    });
+
+    const { statusCode, payload } = await call(deleteEvent, {
+        params: { eventId: String(event._id) }
+    });
+
+    assert.equal(statusCode, 409);
+    assert.match(payload.message, /check-in/);
+    assert.ok(await FoodFestEvent.exists({ _id: event._id }), 'the audit trail keeps its event');
+});
+
+test('deleting an event cascades stalls and reviews and unlinks proposals', needsDb, async () => {
+    const event = await makeEvent();
+    await FoodFestZone.create({ eventId: event._id, name: 'Gate A', capacity: 10 });
+    await makeTier(event._id);
+    const stall = await FoodFestStallApplication.create({
+        eventId: event._id,
+        foodPartner: new mongoose.Types.ObjectId()
+    });
+    await FoodFestStallReview.create({
+        stall: stall._id,
+        user: new mongoose.Types.ObjectId(),
+        rating: 5,
+        comment: 'Great stall'
+    });
+    const proposal = await EventProposal.create({
+        user: new mongoose.Types.ObjectId(),
+        name: 'Proposed Fest',
+        venue: { address: '1 Main St', city: 'Pune', gpsLoc: '18.5,73.8' },
+        startTime: at(60),
+        endTime: at(180),
+        salesStart: at(-60),
+        salesEnd: at(30),
+        eventId: event._id
+    });
+
+    const { statusCode } = await call(deleteEvent, {
+        params: { eventId: String(event._id) }
+    });
+
+    assert.equal(statusCode, 200);
+    assert.equal(await FoodFestEvent.exists({ _id: event._id }), null);
+    assert.equal(await FoodFestZone.countDocuments({ eventId: event._id }), 0);
+    assert.equal(await FoodFestTier.countDocuments({ eventId: event._id }), 0);
+    assert.equal(await FoodFestStallApplication.countDocuments({ eventId: event._id }), 0);
+    assert.equal(await FoodFestStallReview.countDocuments({ stall: stall._id }), 0);
+    assert.equal(
+        (await EventProposal.findById(proposal._id).lean()).eventId,
+        undefined,
+        'the proposal survives without a dead event link'
+    );
 });

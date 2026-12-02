@@ -166,6 +166,24 @@ test('rejected check-in scans expire but admissions are kept', async () => {
     assert.equal(ttl[1].partialFilterExpression.action, 'reject', 'admissions and releases must never expire');
 });
 
+test('a zone-full abort never overwrites a later admission', () => {
+    const src = read('src/controllers/foodfest/scan.gate.controller.js');
+    const start = src.indexOf('if (!updatedZone)');
+    assert.ok(start > -1, 'the zone-full branch must exist');
+    const block = src.slice(start, start + 1400);
+    assert.match(block, /if \(session\) \{/, 'the transaction path must not write the ticket again');
+    assert.match(
+        block,
+        /findOneAndUpdate\(\s*\{ _id: ticketId, status: 'used', checkedInZoneId: zoneId \}/,
+        'the no-transaction revert must only match the row it wrote'
+    );
+    assert.doesNotMatch(
+        block,
+        /findByIdAndUpdate\(ticketId, \{ status: 'valid'/,
+        'an unconditional revert can undo a second gate admission'
+    );
+});
+
 // ---------- 4. tokenVersion is honoured everywhere ----------
 
 test('every auth surface checks tokenVersion', () => {

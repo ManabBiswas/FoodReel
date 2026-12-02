@@ -200,11 +200,7 @@ export function decideWebhookAction({ event, entity, order, payment } = {}) {
 
     // For refund events the controller resolves the order by payment id, so an
     // absent order here simply means "nothing to update".
-    const needsOrder = event !== 'refund.processed' && event !== 'refund.failed';
-    if (needsOrder && (!order || typeof order !== 'object')) {
-        return ignore(REASON.ORDER_NOT_FOUND, { lookup: resolveOrderKey(event, entity) });
-    }
-    if (!needsOrder && (!order || typeof order !== 'object')) {
+    if (!order || typeof order !== 'object') {
         return ignore(REASON.ORDER_NOT_FOUND, { lookup: resolveOrderKey(event, entity) });
     }
 

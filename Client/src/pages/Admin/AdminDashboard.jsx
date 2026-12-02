@@ -51,9 +51,10 @@ const AdminDashboard = () => {
 
   /* Refresh the bell instantly after any action that clears (or creates) an
      alert — waiting for the 30s poll made the “tasks to do” list look stuck. */
+  const { refresh: refreshAlerts } = alertsQuery
   const handleDataChanged = useCallback(() => {
-    alertsQuery.refresh()
-  }, [alertsQuery.refresh])
+    refreshAlerts()
+  }, [refreshAlerts])
 
   /* Also refresh when switching tabs: queues may have changed while the admin
      was working (including another admin's decisions). */

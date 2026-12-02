@@ -13,11 +13,15 @@ let io = null;
 /** Only the event's organizer, an admin, or a ticket holder may listen in. */
 export const canJoinEventRoom = async ({ user, eventId }) => {
     if (!user || !mongoose.isValidObjectId(eventId)) return false;
-    const event = await FoodFestEvent.findById(eventId).select('organizer organizerType');
+    const event = await FoodFestEvent.findById(eventId).select('organizer organizerType coOrganizers');
     if (!event) return false;
     if (user.type === 'admin') return true;
     if (user.type !== 'user') return false;
-    if (event.organizerType === 'user' && String(event.organizer) === String(user.id)) return true;
+    if (event.organizerType === 'user') {
+        const userId = String(user.id);
+        if (String(event.organizer) === userId) return true;
+        if (event.coOrganizers.some((id) => String(id) === userId)) return true;
+    }
     return Boolean(await FoodFestTicket.exists({
         eventId,
         user: user.id,

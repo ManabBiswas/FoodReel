@@ -9,8 +9,9 @@ import { showError, showSuccess, showWarning } from '../../utils/toast'
 import { copyText } from '../../utils/clipboard'
 import ModalShell from '../../Components/foodfest/ModalShell'
 import ScrambleNumber from '../../Components/ScrambleNumber'
+import { formatNumber } from '../../utils/foodfest'
 
-const fmt = (n) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(n) || 0)
+const fmt = formatNumber
 const fmtCur = (n) => `₹${fmt(n)}`
 const fmtDate = (value) => value
   ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })

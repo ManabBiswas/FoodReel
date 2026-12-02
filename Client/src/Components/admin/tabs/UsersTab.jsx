@@ -23,6 +23,7 @@ const UsersTab = ({ navigate, setError, setConfirmAction }) => {
     } finally { setLoading(false) }
   }, [navigate, setError])
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { fetchUsers(page, search) }, [page, fetchUsers])
 
   const handleSearch = () => { setPage(1); fetchUsers(1, search) }
