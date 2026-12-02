@@ -9,6 +9,31 @@ const foodFestVenueSchema = new mongoose.Schema({
     gpsLoc: String
 }, { _id: false });
 
+
+const foodFestStallPositionSchema = new mongoose.Schema({
+    name: {
+        type: String,
+        required: true,
+        trim: true,
+        maxlength: 80
+    },
+    description: {
+        type: String,
+        trim: true,
+        maxlength: 300
+    },
+    price: {
+        type: Number,
+        required: true,
+        min: 0
+    },
+    status: {
+        type: String,
+        enum: ['open', 'booked'],
+        default: 'open'
+    }
+});
+
 const foodFestEventSchema = new mongoose.Schema({
     name: {
         type: String,
@@ -26,6 +51,7 @@ const foodFestEventSchema = new mongoose.Schema({
     bannerImage: {
         type: String, // ImageKit URL
     },
+    stallPositions: [foodFestStallPositionSchema],
     startTime: {
         type: Date,
         required: true
@@ -81,6 +107,20 @@ const foodFestEventSchema = new mongoose.Schema({
     organizerAccessGrantedBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Admin'
+    },
+    // Audit trail for the harsh admin action. The reason is required by the
+    // controller and shown back to the admin so a revocation is never silent.
+    organizerAccessRevokedAt: {
+        type: Date
+    },
+    organizerAccessRevokedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Admin'
+    },
+    organizerAccessRevokedReason: {
+        type: String,
+        trim: true,
+        maxlength: 300
     },
     stats: {
         ticketsSold: { type: Number, default: 0 },

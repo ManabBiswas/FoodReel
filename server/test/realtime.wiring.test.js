@@ -49,8 +49,8 @@ test('a paid ticket announces the sale after the inventory move', () => {
     assert.ok(commitAt > -1 && emitAt > commitAt, 'the push must follow the commit');
 });
 
-test('the hook falls back to polling when realtime must not run', () => {
+test('the hook only pauses realtime while the tab is hidden, never for reduced motion', () => {
     assert.match(hook, /visibilitychange/, 'a hidden tab must drop the socket');
-    assert.match(hook, /prefers-reduced-motion/, 'reduced motion keeps the caller poll');
+    assert.doesNotMatch(hook, /prefers-reduced-motion/, 'reduced motion must not disable live data');
     assert.match(hook, /socket\.disconnect\(\)/, 'the socket is actually closed, not just ignored');
 });

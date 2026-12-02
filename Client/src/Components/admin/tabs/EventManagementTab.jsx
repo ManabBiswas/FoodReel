@@ -3,6 +3,7 @@ import axios from 'axios'
 import { showSuccess, showError, showWarning } from '../../../utils/toast'
 import { formatDateRange } from '../../../utils/foodfest'
 import { API_ENDPOINTS } from '../../../config/Api'
+import ModalShell from '../../foodfest/ModalShell'
 
 const STATUS_STYLES = {
   draft: { bg: 'rgba(26,18,8,0.07)', color: '#6b6460', label: 'Draft' },
@@ -12,10 +13,23 @@ const STATUS_STYLES = {
   cancelled: { bg: 'rgba(220,38,38,0.10)', color: '#dc2626', label: 'Cancelled' }
 }
 
+// A revoked organizer keeps the event and its ticket sales; only management is paused. The reason is stored with the audit trail and shown back to the host.
+const REVOKE_REASONS = [
+  'Policy or safety violation',
+  'Fraud or payment concern',
+  'Event quality or misrepresentation',
+  'Repeated non-compliance',
+  'Other'
+]
+
 const EventManagementTab = ({ setError }) => {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState(null)
+  const [revokeTarget, setRevokeTarget] = useState(null)
+  const [revokeReason, setRevokeReason] = useState(REVOKE_REASONS[0])
+  const [revokeNote, setRevokeNote] = useState('')
+  const [revoking, setRevoking] = useState(false)
 
   const fetchEvents = useCallback(async () => {
     try {
@@ -60,6 +74,42 @@ const EventManagementTab = ({ setError }) => {
       showError(err?.response?.data?.message || 'Action failed')
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const openRevoke = (event) => {
+    setRevokeTarget(event)
+    setRevokeReason(REVOKE_REASONS[0])
+    setRevokeNote('')
+  }
+
+  const submitRevoke = async () => {
+    const note = revokeNote.trim()
+    if (revokeReason === 'Other' && note.length < 5) {
+      showError('Add a short reason for the revocation.')
+      return
+    }
+
+    setRevoking(true)
+    try {
+      const reason = note ? `${revokeReason}: ${note}` : revokeReason
+      const res = await axios.patch(
+        API_ENDPOINTS.foodfest.adminOrganizerAccess(revokeTarget._id),
+        { granted: false, reason },
+        { withCredentials: true }
+      )
+      if (res.data?.success) {
+        showSuccess(res.data.message || 'Organizer access revoked')
+        setRevokeTarget(null)
+        fetchEvents()
+      } else {
+        showError(res.data?.message || 'Could not revoke access')
+      }
+    } catch (err) {
+      console.error('Revoke organizer access error:', err)
+      showError(err?.response?.data?.message || 'Could not revoke access')
+    } finally {
+      setRevoking(false)
     }
   }
 
@@ -135,6 +185,11 @@ const EventManagementTab = ({ setError }) => {
                       {event.organizerNotes}
                     </p>
                   )}
+                  {event.organizerAccessRevokedReason && (
+                    <p className="mt-1 text-xs font-semibold text-red-600">
+                      Access revoked: {event.organizerAccessRevokedReason}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -142,14 +197,14 @@ const EventManagementTab = ({ setError }) => {
                     <button
                       disabled={busy}
                       onClick={() =>
-                        runAction(
-                          event._id,
-                          API_ENDPOINTS.foodfest.adminOrganizerAccess(event._id),
-                          event.organizerAccess
-                            ? `Revoke organizer access for "${event.name}"? The host will no longer be able to manage it.`
-                            : `Grant organizer access for "${event.name}"? The host will be able to manage tiers, zones, and sales.`,
-                          { granted: !event.organizerAccess }
-                        )
+                        event.organizerAccess
+                          ? openRevoke(event)
+                          : runAction(
+                              event._id,
+                              API_ENDPOINTS.foodfest.adminOrganizerAccess(event._id),
+                              `Grant organizer access for "${event.name}"? The host will be able to manage tiers, zones, and sales.`,
+                              { granted: true }
+                            )
                       }
                       className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
                         event.organizerAccess
@@ -211,6 +266,71 @@ const EventManagementTab = ({ setError }) => {
           )
         })}
       </div>
+
+      {revokeTarget && (
+        <ModalShell
+          title={`Revoke access — ${revokeTarget.name}`}
+          onClose={() => !revoking && setRevokeTarget(null)}
+          busy={revoking}
+        >
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-gray-600">
+              The event and its ticket sales stay intact. The host loses management
+              access, and this reason is saved in the audit trail and shown to them.
+            </p>
+
+            <div>
+              <label htmlFor="revoke-reason" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-gray-500">
+                Reason
+              </label>
+              <select
+                id="revoke-reason"
+                value={revokeReason}
+                onChange={(e) => setRevokeReason(e.target.value)}
+                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm outline-none"
+              >
+                {REVOKE_REASONS.map((reason) => (
+                  <option key={reason} value={reason}>{reason}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="revoke-note" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-gray-500">
+                Details {revokeReason === 'Other' ? '(required)' : '(optional)'}
+              </label>
+              <textarea
+                id="revoke-note"
+                value={revokeNote}
+                onChange={(e) => setRevokeNote(e.target.value)}
+                maxLength={200}
+                rows={3}
+                placeholder="What happened?"
+                className="w-full resize-none rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row-reverse">
+              <button
+                type="button"
+                onClick={submitRevoke}
+                disabled={revoking}
+                className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+              >
+                {revoking ? 'Revoking...' : 'Revoke access'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRevokeTarget(null)}
+                disabled={revoking}
+                className="flex-1 rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
     </div>
   )
 }

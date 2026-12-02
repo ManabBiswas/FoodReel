@@ -105,7 +105,7 @@ const ReviewForm = ({ stallId, onDone }) => {
   )
 }
 
-const StallCard = ({ stall, isAuthenticated, authType, onUpvote, upvoting }) => {
+const StallCard = ({ stall, isAuthenticated, authType, onUpvote, upvoting, onReviewPosted }) => {
   const navigate = useNavigate()
   const [showReviews, setShowReviews] = useState(false)
 
@@ -260,7 +260,7 @@ const StallCard = ({ stall, isAuthenticated, authType, onUpvote, upvoting }) => 
               )}
 
               {isAuthenticated && authType === 'user' ? (
-                <ReviewForm stallId={stall._id} onDone={() => mutateReviews()} />
+                <ReviewForm stallId={stall._id} onDone={() => { mutateReviews(); onReviewPosted?.() }} />
               ) : (
                 <p className="mt-2 text-[11px] font-sans" style={{ color: 'var(--color-text-faint)' }}>
                   Sign in with a user account to review.
@@ -321,6 +321,7 @@ const StallsSection = ({ eventId }) => {
             authType={authType}
             onUpvote={handleUpvote}
             upvoting={upvotingId === stall._id}
+            onReviewPosted={() => mutate()}
           />
         ))}
       </div>

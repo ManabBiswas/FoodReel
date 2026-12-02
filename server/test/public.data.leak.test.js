@@ -114,6 +114,24 @@ test('public event browse and ticket history are bounded', needsDb, async () => 
     assert.equal(browsed.statusCode, 200);
     assert.equal(browsed.payload.events.length, 100, 'browse must not return the whole collection');
 
+    // A live event is still open for browsing on event day.
+    const live = await FoodFestEvent.create({
+        name: 'Live Fest',
+        venue: { address: '1 Main St', city: 'Pune' },
+        startTime: new Date(now + 1800000),
+        endTime: new Date(now + 7200000),
+        salesStart: new Date(now - 3600000),
+        salesEnd: new Date(now + 1800000),
+        organizer,
+        status: 'live'
+    });
+    const browsedLive = await call(ticketController.browseEvents);
+    const listedLive = browsedLive.payload.events.find(
+        (event) => String(event._id) === String(live._id)
+    );
+    assert.ok(listedLive, 'a live event must stay in the public browse list');
+    assert.equal(listedLive.status, 'live');
+
     const user = new mongoose.Types.ObjectId();
     await FoodFestTicket.insertMany(events.map((event) => ({
         eventId: event._id,

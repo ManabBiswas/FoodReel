@@ -436,7 +436,7 @@ export const completeEvent = async (req, res) => {
 export const setOrganizerAccess = async (req, res) => {
     try {
         const { eventId } = req.params;
-        const { granted } = req.body;
+        const { granted, reason } = req.body;
 
         if (typeof granted !== 'boolean') {
             return res.status(400).json({
@@ -457,19 +457,41 @@ export const setOrganizerAccess = async (req, res) => {
             });
         }
 
-        const updates = granted
-            ? {
-                organizerAccess: true,
-                organizerAccessGrantedAt: new Date(),
-                organizerAccessGrantedBy: req.admin._id
+        let update;
+        if (granted) {
+            update = {
+                $set: {
+                    organizerAccess: true,
+                    organizerAccessGrantedAt: new Date(),
+                    organizerAccessGrantedBy: req.admin._id
+                },
+                // A restored organizer starts clean; the old reason is history
+                // the admin already saw when it was revoked.
+                $unset: {
+                    organizerAccessRevokedAt: "",
+                    organizerAccessRevokedBy: "",
+                    organizerAccessRevokedReason: ""
+                }
+            };
+        } else {
+            const revokeReason = typeof reason === 'string' ? reason.trim() : "";
+            if (revokeReason.length < 5 || revokeReason.length > 300) {
+                return res.status(400).json({
+                    success: false,
+                    message: "A reason of 5-300 characters is required to revoke organizer access"
+                });
             }
-            : { organizerAccess: false };
+            update = {
+                $set: {
+                    organizerAccess: false,
+                    organizerAccessRevokedAt: new Date(),
+                    organizerAccessRevokedBy: req.admin._id,
+                    organizerAccessRevokedReason: revokeReason
+                }
+            };
+        }
 
-        const updated = await FoodFestEvent.findByIdAndUpdate(
-            eventId,
-            { $set: updates },
-            { new: true }
-        );
+        const updated = await FoodFestEvent.findByIdAndUpdate(eventId, update, { new: true });
 
         res.status(200).json({
             success: true,

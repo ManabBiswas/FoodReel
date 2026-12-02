@@ -44,6 +44,7 @@ export const CartProvider = ({ children }) => {
     } else {
       setCart(null)
       setError(null)
+      setCouponNotice(null)
     }
   }, [authType, isAuthenticated, fetchCart])
 
@@ -142,7 +143,10 @@ export const CartProvider = ({ children }) => {
           setError('Cart not changed.')
           return { success: false, error: 'Cart not changed.' }
         }
-        await clearCart()
+        const cleared = await clearCart()
+        if (!cleared?.success) {
+          return { success: false, error: cleared?.error || 'Could not clear your cart.' }
+        }
         response = await send()
       }
       if (response.data?.cart) {

@@ -15,6 +15,13 @@ const foodFestStallApplicationSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'food'
     }],
+    positionId: {
+        type: mongoose.Schema.Types.ObjectId
+    },
+    bidAmount: {
+        type: Number,
+        min: 0
+    },
     status: {
         type: String,
         enum: ['pending', 'approved', 'rejected'],

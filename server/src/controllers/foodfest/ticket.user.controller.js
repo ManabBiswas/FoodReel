@@ -14,8 +14,9 @@ export const browseEvents = async (req, res) => {
         // Same 100-row cap as the pagination clamp in app.js: a public list must never return the whole collection.
         const limit = Math.max(1, Math.min(parseInt(req.query?.limit, 10) || 100, 100));
         const skip = Math.max(parseInt(req.query?.skip, 10) || 0, 0);
-        const events = await FoodFestEvent.find({ status: 'published' })
-            .select('name description venue startTime endTime bannerImage')
+        // A live event must stay browsable so buyers can open it on event day.
+        const events = await FoodFestEvent.find({ status: { $in: ['published', 'live'] } })
+            .select('name description venue startTime endTime bannerImage status')
             .sort({ startTime: 1 })
             .skip(skip)
             .limit(limit);

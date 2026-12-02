@@ -245,6 +245,8 @@ const OrganizerDashboard = () => {
     eventId: selectedId,
     enabled: hasAccess,
     events: {
+// A sale changes the dashboard's revenue/sold figures; the public event page is not the only listener that benefits from the push.
+      'ticket.sold': () => loadDetail(selectedId, { silent: true }),
       'zone.update': () => loadDetail(selectedId, { silent: true }),
       'zone.alert': (payload) => {
         showWarning(
@@ -479,6 +481,12 @@ const OrganizerDashboard = () => {
                       An admin has paused your organizer powers for this event. The event and its sales are untouched.
                       Contact the FoodReel team if you think this is a mistake.
                     </p>
+                    {selectedEvent.organizerAccessRevokedReason ? (
+                      <p className="mt-3 max-w-lg rounded-xl px-3 py-2 font-sans text-sm" style={{ background: 'rgba(185,28,28,0.06)', color: '#991b1b' }}>
+                        <span className="font-bold">Reason: </span>
+                        {selectedEvent.organizerAccessRevokedReason}
+                      </p>
+                    ) : null}
                   </div>
                 ) : detailLoading && !detail ? (
                   <div className="h-96 animate-pulse rounded-2xl bg-[var(--color-border-light)]" />
@@ -710,7 +718,7 @@ const OrganizerDashboard = () => {
                         eventId={detail.event._id}
                         tiers={detail.tiers}
                         onChanged={() => loadDetail(selectedId)}
-                        disabled={false}
+                        disabled={['completed', 'cancelled'].includes(detail.event.status)}
                       />
                     )}
 
@@ -719,12 +727,15 @@ const OrganizerDashboard = () => {
                         eventId={detail.event._id}
                         zones={detail.zones}
                         onChanged={() => loadDetail(selectedId)}
-                        disabled={false}
+                        disabled={['completed', 'cancelled'].includes(detail.event.status)}
                       />
                     )}
 
                     {activeSection === 'stalls' && (
-                      <StallManager eventId={detail.event._id} />
+                      <StallManager
+                        eventId={detail.event._id}
+                        disabled={['completed', 'cancelled'].includes(detail.event.status)}
+                      />
                     )}
 
                     {activeSection === 'attendees' && (

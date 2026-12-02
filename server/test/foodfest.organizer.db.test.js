@@ -581,7 +581,7 @@ test('an admin can revoke and restore access without touching the event', needsD
 
     const revoke = await call(setOrganizerAccess, {
         params: { eventId: String(event._id) },
-        body: { granted: false }
+        body: { granted: false, reason: 'Policy violation' }
     });
 
     assert.equal(revoke.statusCode, 200);
@@ -589,6 +589,12 @@ test('an admin can revoke and restore access without touching the event', needsD
     assert.equal(revoke.payload.event.name, before.name);
     assert.equal(String(revoke.payload.event.organizer), String(userId));
     assert.equal(revoke.payload.event.status, 'draft');
+    assert.equal(revoke.payload.event.organizerAccessRevokedReason, 'Policy violation');
+    assert.equal(
+        revoke.payload.event.organizerAccessRevokedBy.toString(),
+        adminId.toString()
+    );
+    assert.ok(revoke.payload.event.organizerAccessRevokedAt instanceof Date);
 
     const blocked = await call(organizer.getMyEvent, {
         params: { eventId: String(event._id) }
@@ -633,6 +639,29 @@ test('admin access changes validate the event and input', needsDb, async () => {
         (await call(setOrganizerAccess, {
             params: { eventId: String(userHosted._id) },
             body: {}
+        })).statusCode,
+        400
+    );
+    // Revoking is the destructive direction: a reason is mandatory and must be
+    // long enough to mean something.
+    assert.equal(
+        (await call(setOrganizerAccess, {
+            params: { eventId: String(userHosted._id) },
+            body: { granted: false }
+        })).statusCode,
+        400
+    );
+    assert.equal(
+        (await call(setOrganizerAccess, {
+            params: { eventId: String(userHosted._id) },
+            body: { granted: false, reason: 'no' }
+        })).statusCode,
+        400
+    );
+    assert.equal(
+        (await call(setOrganizerAccess, {
+            params: { eventId: String(userHosted._id) },
+            body: { granted: false, reason: 'x'.repeat(301) }
         })).statusCode,
         400
     );

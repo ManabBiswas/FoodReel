@@ -357,6 +357,96 @@ test('organizer decisions are scoped to their own event', needsDb, async () => {
     assert.equal(res.payload.application.status, 'approved');
 });
 
+test('organizers can price stall positions and partners must bid at or above the base', needsDb, async () => {
+    const created = await call(organizerCtrl.createMyStallPosition, {
+        user: { _id: userId },
+        params: { eventId: String(eventId) },
+        body: { name: 'Gate A', price: 5000, description: 'First row' }
+    });
+    assert.equal(created.statusCode, 201);
+    const positionId = String(created.payload.position._id);
+
+    const updated = await call(organizerCtrl.updateMyStallPosition, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), positionId },
+        body: { price: 6000 }
+    });
+    assert.equal(updated.statusCode, 200);
+    assert.equal(updated.payload.position.price, 6000);
+
+    // Below the organizer's base price is refused.
+    const below = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId, bidAmount: 5000 }
+    });
+    assert.equal(below.statusCode, 400);
+
+    const valid = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId, bidAmount: 6000 }
+    });
+    assert.equal(valid.statusCode, 201);
+    assert.equal(String(valid.payload.application.positionId), positionId);
+    assert.equal(valid.payload.application.bidAmount, 6000);
+    assert.equal(valid.payload.application.position, 'Gate A');
+
+    // A live bid pins the position: it cannot be deleted or re-priced.
+    const blockedDelete = await call(organizerCtrl.deleteMyStallPosition, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), positionId }
+    });
+    assert.equal(blockedDelete.statusCode, 409);
+});
+
+test('accepting one bid books the position and rejects competing bids', needsDb, async () => {
+    const event = await FoodFestEvent.findByIdAndUpdate(
+        eventId,
+        { $set: { stallPositions: [{ name: 'Gate A', price: 5000 }] } },
+        { new: true }
+    );
+    const positionId = String(event.stallPositions[0]._id);
+
+    const first = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId, bidAmount: 5000 }
+    });
+    assert.equal(first.statusCode, 201);
+
+    const secondPartner = await makePartner();
+    const second = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: secondPartner._id },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId, bidAmount: 7000 }
+    });
+    assert.equal(second.statusCode, 201);
+
+    const approval = await call(organizerCtrl.decideMyStall, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), appId: String(first.payload.application._id) },
+        body: { decision: 'approved' }
+    });
+    assert.equal(approval.statusCode, 200);
+
+    const storedEvent = await FoodFestEvent.findById(eventId);
+    assert.equal(storedEvent.stallPositions[0].status, 'booked');
+
+    const losing = await FoodFestStallApplication.findById(second.payload.application._id);
+    assert.equal(losing.status, 'rejected');
+    assert.match(losing.rejectionReason, /Another bid was accepted/);
+
+    // The slot is taken, so a later bidder cannot apply for it either.
+    const thirdPartner = await makePartner();
+    const late = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: thirdPartner._id },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId, bidAmount: 8000 }
+    });
+    assert.equal(late.statusCode, 409);
+});
+
 test('oversized display fields are a 400, not a Mongoose ValidationError 500', needsDb, async () => {
     const item = await foodModel.create({
         name: 'Masala Dosa',

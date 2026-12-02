@@ -19,7 +19,7 @@ const AuthShell = ({
 }) => {
   const alternate =
     mode === 'partner'
-      ? { to: '/login', label: 'Food lover sign in' }
+      ? { to: '/login', label: 'Sign in as a food lover' }
       : { to: '/partner-login', label: 'Partner sign in' }
 
   return (
@@ -31,7 +31,7 @@ const AuthShell = ({
         <div className="flex items-center gap-5 font-sans text-sm">
           <Link
             to={alternate.to}
-            className="hidden text-[#5f5548] transition-colors hover:text-[#1a1208] sm:inline"
+            className="hidden rounded-full border border-[#d9cbb4] bg-white/70 px-4 py-2 font-semibold text-[#5f5548] transition-colors hover:border-[#c2ae90] hover:text-[#1a1208] sm:inline-flex"
           >
             {alternate.label}
           </Link>

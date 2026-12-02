@@ -17,7 +17,11 @@ import {
     goLiveMyEvent,
     completeMyEvent,
     listMyStalls,
-    decideMyStall
+    decideMyStall,
+    listMyStallPositions,
+    createMyStallPosition,
+    updateMyStallPosition,
+    deleteMyStallPosition
 } from '../../controllers/foodfest/organizer.controller.js';
 import isLoggedin from '../../middlewares/isLoggedin.js';
 
@@ -51,6 +55,12 @@ router.get('/events/:eventId/tickets', listMyEventTickets);
 // Stall applications for this event
 router.get('/events/:eventId/stalls', listMyStalls);
 router.post('/events/:eventId/stalls/:appId/decision', decideMyStall);
+
+// Priced stall positions (organizer sets the price; partners bid)
+router.get('/events/:eventId/stall-positions', listMyStallPositions);
+router.post('/events/:eventId/stall-positions', createMyStallPosition);
+router.put('/events/:eventId/stall-positions/:positionId', updateMyStallPosition);
+router.delete('/events/:eventId/stall-positions/:positionId', deleteMyStallPosition);
 
 // Lifecycle
 router.patch('/events/:eventId/publish', publishMyEvent);

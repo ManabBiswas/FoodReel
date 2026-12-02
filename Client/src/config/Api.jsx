@@ -279,6 +279,8 @@ export const API_ENDPOINTS = {
     organizerComplete: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/complete`,
     organizerEventStalls: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/stalls`,
     organizerStallDecision: (eventId, appId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/stalls/${appId}/decision`,
+    organizerStallPositions: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/stall-positions`,
+    organizerStallPosition: (eventId, positionId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/stall-positions/${positionId}`,
 
     // Partner
     partnerAvailableEvents: `${BASE_URL}/foodfest/partner/available-events`,

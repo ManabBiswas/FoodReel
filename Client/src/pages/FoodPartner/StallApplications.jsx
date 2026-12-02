@@ -30,6 +30,12 @@ const ApplyModal = ({ event, foods, onClose, onApplied }) => {
   const [error, setError] = useState('')
   // Optional public display details — blank fields are simply not sent.
   const [display, setDisplay] = useState({ position: '', timings: '', conditions: '', image: '' })
+  const [positionId, setPositionId] = useState('')
+  const [bidAmount, setBidAmount] = useState('')
+
+  const positions = Array.isArray(event.stallPositions) ? event.stallPositions : []
+  const openPositions = positions.filter((position) => position.status === 'open')
+  const selectedPosition = openPositions.find((position) => position._id === positionId) || null
 
   const setDisplayField = (field) => (e) =>
     setDisplay((current) => ({ ...current, [field]: e.target.value }))
@@ -46,15 +52,36 @@ const ApplyModal = ({ event, foods, onClose, onApplied }) => {
       return
     }
 
+    let bid = null
+    if (positions.length > 0) {
+      if (!selectedPosition) {
+        setError('Choose a stall position.')
+        return
+      }
+      bid = Number(bidAmount)
+      if (!Number.isFinite(bid) || bid < selectedPosition.price) {
+        setError(`Enter a bid of at least ${formatCurrency(selectedPosition.price)}.`)
+        return
+      }
+    }
+
     setSubmitting(true)
     setError('')
 
     try {
       const payload = { proposedItems: selected }
-      for (const [key, value] of Object.entries(display)) {
-        const trimmed = value.trim()
+      for (const key of ['timings', 'conditions', 'image']) {
+        const trimmed = display[key].trim()
         if (trimmed) payload[key] = trimmed
       }
+      if (positions.length > 0) {
+        payload.positionId = selectedPosition._id
+        payload.bidAmount = bid
+      } else {
+        const trimmed = display.position.trim()
+        if (trimmed) payload.position = trimmed
+      }
+
       await axios.post(
         API_ENDPOINTS.foodfest.partnerApply(event._id),
         payload,
@@ -167,6 +194,89 @@ const ApplyModal = ({ event, foods, onClose, onApplied }) => {
           </div>
         )}
 
+        {positions.length > 0 ? (
+          <div>
+            <h3 className="font-serif text-lg font-bold" style={{ color: 'var(--color-text-base)' }}>
+              Choose a stall position
+            </h3>
+            <p className="mt-1 text-sm leading-relaxed font-sans" style={{ color: 'var(--color-text-muted)' }}>
+              The organizer sets the base price for each spot. Your bid must be at least that.
+            </p>
+
+            {openPositions.length === 0 ? (
+              <div
+                className="mt-3 rounded-xl px-4 py-3 text-sm font-sans"
+                style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B' }}
+              >
+                Every stall position for this event is already booked.
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {openPositions.map((position) => {
+                  const isSelected = positionId === position._id
+                  return (
+                    <label
+                      key={position._id}
+                      className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors"
+                      style={{
+                        borderColor: isSelected ? 'var(--color-primary)' : 'var(--color-border-light)',
+                        background: isSelected ? 'rgba(255,106,0,0.06)' : 'transparent',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="stall-position"
+                        checked={isSelected}
+                        onChange={() => {
+                          setPositionId(position._id)
+                          setBidAmount(String(position.price))
+                        }}
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        style={{ accentColor: 'var(--color-primary)' }}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold font-sans" style={{ color: 'var(--color-text-base)' }}>
+                          {position.name}
+                        </span>
+                        {position.description ? (
+                          <span className="mt-0.5 block text-xs leading-relaxed font-sans" style={{ color: 'var(--color-text-muted)' }}>
+                            {position.description}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 text-sm font-bold font-sans" style={{ color: 'var(--color-primary)' }}>
+                        {formatCurrency(position.price)}
+                      </span>
+                    </label>
+                  )
+                })}
+
+                {selectedPosition ? (
+                  <div className="rounded-xl border p-3" style={{ borderColor: 'var(--color-border-light)' }}>
+                    <label
+                      htmlFor="stall-bid"
+                      className="mb-1.5 block text-[11px] font-bold uppercase tracking-widest font-sans"
+                      style={{ color: 'var(--color-text-muted)' }}
+                    >
+                      Your bid (minimum {formatCurrency(selectedPosition.price)})
+                    </label>
+                    <input
+                      id="stall-bid"
+                      type="number"
+                      min={selectedPosition.price}
+                      step="1"
+                      value={bidAmount}
+                      onChange={(e) => setBidAmount(e.target.value)}
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-sm font-sans outline-none"
+                      style={{ borderColor: 'var(--color-border-light)', background: 'var(--color-background-white)', color: 'var(--color-text-base)' }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
         <div>
           <h3 className="font-serif text-lg font-bold" style={{ color: 'var(--color-text-base)' }}>
             Stall details <span className="text-sm font-normal font-sans" style={{ color: 'var(--color-text-faint)' }}>(optional)</span>
@@ -176,24 +286,26 @@ const ApplyModal = ({ event, foods, onClose, onApplied }) => {
           </p>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label
-                className="mb-1.5 block text-[11px] font-bold uppercase tracking-widest font-sans"
-                style={{ color: 'var(--color-text-muted)' }}
-                htmlFor="stall-position"
-              >
-                Position at the venue
-              </label>
-              <input
-                id="stall-position"
-                value={display.position}
-                onChange={setDisplayField('position')}
-                maxLength={120}
-                placeholder="Gate 2, first row"
-                className="w-full rounded-xl border px-3.5 py-2.5 text-sm font-sans outline-none"
-                style={{ borderColor: 'var(--color-border-light)', background: 'var(--color-background-white)', color: 'var(--color-text-base)' }}
-              />
-            </div>
+            {positions.length === 0 ? (
+              <div>
+                <label
+                  className="mb-1.5 block text-[11px] font-bold uppercase tracking-widest font-sans"
+                  style={{ color: 'var(--color-text-muted)' }}
+                  htmlFor="stall-position"
+                >
+                  Position at the venue
+                </label>
+                <input
+                  id="stall-position"
+                  value={display.position}
+                  onChange={setDisplayField('position')}
+                  maxLength={120}
+                  placeholder="Gate 2, first row"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-sm font-sans outline-none"
+                  style={{ borderColor: 'var(--color-border-light)', background: 'var(--color-background-white)', color: 'var(--color-text-base)' }}
+                />
+              </div>
+            ) : null}
             <div>
               <label
                 className="mb-1.5 block text-[11px] font-bold uppercase tracking-widest font-sans"
@@ -270,7 +382,7 @@ const ApplyModal = ({ event, foods, onClose, onApplied }) => {
           <button
             type="button"
             onClick={submit}
-            disabled={submitting || foods.length === 0 || selected.length === 0}
+            disabled={submitting || foods.length === 0 || selected.length === 0 || (positions.length > 0 && !selectedPosition)}
             className={`${primaryButton} flex-1`}
             style={{ background: 'var(--color-primary)', color: '#fff' }}
           >
@@ -616,6 +728,10 @@ const StallApplications = () => {
                         {application.proposedItems?.length || 0} food item
                         {(application.proposedItems?.length || 0) === 1 ? '' : 's'}
                       </span>
+                      {application.position ? <span>Position: {application.position}</span> : null}
+                      {application.bidAmount !== undefined && application.bidAmount !== null ? (
+                        <span>Bid: {formatCurrency(application.bidAmount)}</span>
+                      ) : null}
                       <span>Applied {formatDateTime(application.appliedAt || application.createdAt)}</span>
                     </div>
 

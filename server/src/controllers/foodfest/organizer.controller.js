@@ -686,3 +686,150 @@ export const decideMyStall = async (req, res) => {
         serverFail(res, error);
     }
 };
+
+// ─── Stall positions (Phase 1 marketplace) ────────────────────────────────
+const STALL_POSITION_LIMIT = 50;
+const STALL_PRICE_MAX = 10000000;
+
+const readStallPosition = (body, existing = {}) => {
+    const name = body.name != null ? String(body.name).trim() : existing.name;
+    const price = body.price != null ? Number(body.price) : existing.price;
+    const description = body.description != null
+        ? String(body.description).trim()
+        : (existing.description || '');
+
+    if (!name || name.length > 80) {
+        return { error: 'name is required and must be 80 characters or fewer' };
+    }
+    if (!Number.isFinite(price) || price < 0 || price > STALL_PRICE_MAX) {
+        return { error: `price must be between 0 and ${STALL_PRICE_MAX}` };
+    }
+    if (description.length > 300) {
+        return { error: 'description must be 300 characters or fewer' };
+    }
+    return { fields: { name, price, description } };
+};
+
+// GET /api/foodfest/organizer/events/:eventId/stall-positions
+export const listMyStallPositions = async (req, res) => {
+    try {
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+
+        res.status(200).json({
+            success: true,
+            positions: access.event.stallPositions || []
+        });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// POST /api/foodfest/organizer/events/:eventId/stall-positions
+export const createMyStallPosition = async (req, res) => {
+    try {
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+        if (LOCKED_EVENT_STATUSES.includes(access.event.status)) {
+            return res.status(409).json({
+                success: false,
+                message: "Cannot add stall positions to a completed or cancelled event"
+            });
+        }
+        if ((access.event.stallPositions?.length || 0) >= STALL_POSITION_LIMIT) {
+            return res.status(409).json({
+                success: false,
+                message: `An event can have at most ${STALL_POSITION_LIMIT} stall positions`
+            });
+        }
+
+        const { fields, error } = readStallPosition(req.body);
+        if (error) return res.status(400).json({ success: false, message: error });
+
+        access.event.stallPositions.push(fields);
+        await access.event.save();
+
+        res.status(201).json({
+            success: true,
+            position: access.event.stallPositions[access.event.stallPositions.length - 1]
+        });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// PUT /api/foodfest/organizer/events/:eventId/stall-positions/:positionId
+export const updateMyStallPosition = async (req, res) => {
+    try {
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+
+        const position = access.event.stallPositions.id(req.params.positionId);
+        if (!position) {
+            return res.status(404).json({ success: false, message: "Stall position not found" });
+        }
+
+        // Changing the price after bids exist would move the goalposts.
+        const activeBids = await FoodFestStallApplication.exists({
+            eventId: access.event._id,
+            positionId: position._id,
+            status: { $in: ['pending', 'approved'] }
+        });
+        if (activeBids) {
+            return res.status(409).json({
+                success: false,
+                message: "This stall position has pending or approved bids and cannot be changed"
+            });
+        }
+
+        const { fields, error } = readStallPosition(req.body, position);
+        if (error) return res.status(400).json({ success: false, message: error });
+
+        position.set(fields);
+        await access.event.save();
+
+        res.status(200).json({ success: true, position });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// DELETE /api/foodfest/organizer/events/:eventId/stall-positions/:positionId
+export const deleteMyStallPosition = async (req, res) => {
+    try {
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+
+        const position = access.event.stallPositions.id(req.params.positionId);
+        if (!position) {
+            return res.status(404).json({ success: false, message: "Stall position not found" });
+        }
+
+        const activeBids = await FoodFestStallApplication.exists({
+            eventId: access.event._id,
+            positionId: position._id,
+            status: { $in: ['pending', 'approved'] }
+        });
+        if (activeBids) {
+            return res.status(409).json({
+                success: false,
+                message: "This stall position has pending or approved bids and cannot be deleted"
+            });
+        }
+
+        position.deleteOne();
+        await access.event.save();
+
+        res.status(200).json({ success: true, message: "Stall position deleted" });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};

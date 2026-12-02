@@ -17,17 +17,20 @@ export const useEventSocket = ({ eventId, events, enabled = true }) => {
 
   useEffect(() => {
     if (!enabled || !eventId) return undefined
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
 
     const socket = io(SOCKET_URL, { withCredentials: true })
     const join = () => socket.emit('joinEvent', eventId)
     const onConnect = () => join()
+    // A refused join used to fail silently
+    // surface it so a missing room is diagnosable from the browser console.
+    const onJoinError = (payload) => console.warn('[event socket]', payload?.message || payload)
     const pairs = Object.keys(handlers.current || {}).map((name) => [
       name,
       (payload) => handlers.current?.[name]?.(payload),
     ])
 
     socket.on('connect', onConnect)
+    socket.on('event:error', onJoinError)
     pairs.forEach(([name, fn]) => socket.on(name, fn))
 
     const onVisibility = () => (document.hidden ? socket.disconnect() : socket.connect())
@@ -37,6 +40,7 @@ export const useEventSocket = ({ eventId, events, enabled = true }) => {
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       socket.off('connect', onConnect)
+      socket.off('event:error', onJoinError)
       pairs.forEach(([name, fn]) => socket.off(name, fn))
       socket.disconnect()
     }
