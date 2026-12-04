@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, Store, FileText, ShoppingBag, Star, BarChart3, ChefHat, Zap, CalendarDays } from 'lucide-react'
+import { LayoutDashboard, Users, Store, FileText, ShoppingBag, Star, BarChart3, ChefHat, Zap, CalendarDays, RotateCcw, Mail } from 'lucide-react'
 
 export const fmtCur = n =>
   `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(n ?? 0)}`
@@ -28,8 +28,10 @@ export const TABS = [
   { id: 'content',   label: 'Content',   icon: FileText },
   { id: 'orders',    label: 'Orders',    icon: ShoppingBag },
   { id: 'cancels',   label: 'Cancel Requests', icon: ChefHat },
+  { id: 'refunds',   label: 'Pending Refunds', icon: RotateCcw },
   { id: 'reviews',   label: 'Reviews',   icon: Star },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'events',    label: 'Events',    icon: CalendarDays },
   { id: 'event-proposals', label: 'Event Proposals', icon: Zap },
+  { id: 'contact',   label: 'Contact Inbox', icon: Mail },
 ]

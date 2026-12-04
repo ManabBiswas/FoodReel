@@ -18,6 +18,8 @@ import PartnersTab from '../../Components/admin/tabs/PartnersTab'
 import ContentTab from '../../Components/admin/tabs/ContentTab'
 import OrdersTab from '../../Components/admin/tabs/OrdersTab'
 import CancelRequestsTab from '../../Components/admin/tabs/CancelRequestsTab'
+import PendingRefundsTab from '../../Components/admin/tabs/PendingRefundsTab'
+import ContactInboxTab from '../../Components/admin/tabs/ContactInboxTab'
 import ReviewsTab from '../../Components/admin/tabs/ReviewsTab'
 import AnalyticsTab from '../../Components/admin/tabs/AnalyticsTab'
 import EventProposalsTab from '../../Components/admin/tabs/EventProposalsTab'
@@ -222,9 +224,11 @@ const AdminDashboard = () => {
           {activeTab === 'partners' && <PartnersTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} onDataChanged={handleDataChanged} />}
           {activeTab === 'content' && <ContentTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} />}
           {activeTab === 'orders' && <OrdersTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} onDataChanged={handleDataChanged} />}
-      {activeTab === 'cancels' && <CancelRequestsTab navigate={navigate} setError={setError} onDataChanged={handleDataChanged} />}
-      {activeTab === 'event-proposals' && <EventProposalsTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} onDataChanged={handleDataChanged} />}
-      {activeTab === 'events' && <EventManagementTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} />}
+          {activeTab === 'cancels' && <CancelRequestsTab navigate={navigate} setError={setError} onDataChanged={handleDataChanged} />}
+          {activeTab === 'refunds' && <PendingRefundsTab navigate={navigate} setError={setError} onDataChanged={handleDataChanged} />}
+          {activeTab === 'contact' && <ContactInboxTab navigate={navigate} setError={setError} onDataChanged={handleDataChanged} />}
+          {activeTab === 'event-proposals' && <EventProposalsTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} onDataChanged={handleDataChanged} />}
+          {activeTab === 'events' && <EventManagementTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} />}
           {activeTab === 'reviews' && <ReviewsTab navigate={navigate} setError={setError} setConfirmAction={setConfirmAction} onDataChanged={handleDataChanged} />}
           {activeTab === 'analytics' && <AnalyticsTab navigate={navigate} setError={setError} />}
         </div>

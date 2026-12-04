@@ -83,6 +83,15 @@ export const API_ENDPOINTS = {
     cancelRequests: `${BASE_URL}/admin/cancel-requests`,
     decideCancelRequest: (orderId) => `${BASE_URL}/admin/orders/${orderId}/cancel-request/decision`,
 
+    // Pending refund approvals (partner-cancelled paid orders)
+    pendingRefunds: `${BASE_URL}/admin/refunds/pending`,
+    decideRefund: (orderId) => `${BASE_URL}/admin/orders/${orderId}/refund/decision`,
+
+    // Contact message inbox
+    contactMessages: `${BASE_URL}/admin/contact-messages`,
+    updateContactMessageStatus: (messageId) => `${BASE_URL}/admin/contact-messages/${messageId}/status`,
+    replyContactMessage: (messageId) => `${BASE_URL}/admin/contact-messages/${messageId}/reply`,
+
     // Analytics
     revenueAnalytics: `${BASE_URL}/admin/analytics/revenue`,
     userAnalytics: `${BASE_URL}/admin/analytics/users`,

@@ -117,8 +117,8 @@ const EventManagementTab = ({ setError }) => {
     return (
       <div className="p-8">
         <div className="grid grid-cols-1 gap-4 animate-pulse sm:grid-cols-2">
-          <div className="h-28 rounded-2xl bg-gray-100" />
-          <div className="h-28 rounded-2xl bg-gray-100" />
+          <div className="h-28 rounded-2xl bg-[var(--surface2)]" />
+          <div className="h-28 rounded-2xl bg-[var(--surface2)]" />
         </div>
       </div>
     )
@@ -127,8 +127,8 @@ const EventManagementTab = ({ setError }) => {
   if (events.length === 0) {
     return (
       <div className="py-12 text-center">
-        <p className="text-gray-500">No FoodFest events yet</p>
-        <p className="mt-2 text-sm text-gray-400">
+        <p className="text-[var(--text2)]">No FoodFest events yet</p>
+        <p className="mt-2 text-sm text-[var(--text3)]">
           Approve a user proposal to create the first draft event.
         </p>
       </div>
@@ -144,12 +144,12 @@ const EventManagementTab = ({ setError }) => {
           return (
             <div
               key={event._id}
-              className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm"
+              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm"
             >
               <div className="flex flex-wrap items-start justify-between gap-3 p-5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-serif text-lg font-bold text-gray-900">
+                    <h3 className="font-serif text-lg font-bold text-[var(--text)]">
                       {event.name}
                     </h3>
                     <span
@@ -158,7 +158,7 @@ const EventManagementTab = ({ setError }) => {
                     >
                       {meta.label}
                     </span>
-                    <span className="rounded-full bg-[var(--color-surface-muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-text-muted)]">
+                    <span className="rounded-full bg-[var(--surface2)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text2)]">
                       {event.organizerType === 'user' ? 'User-hosted' : 'Admin'}
                     </span>
                     {event.organizerType === 'user' && (
@@ -173,15 +173,15 @@ const EventManagementTab = ({ setError }) => {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  <p className="mt-1 text-xs text-[var(--text2)]">
                     {event.venue?.address}, {event.venue?.city}
                   </p>
-                  <p className="mt-0.5 text-xs text-[var(--color-text-faint)]">
+                  <p className="mt-0.5 text-xs text-[var(--text3)]">
                     {formatDateRange(event.startTime, event.endTime)}
                   </p>
                   {event.organizerNotes && (
-                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                      <span className="font-medium text-[var(--color-text-faint)]">Host notes: </span>
+                    <p className="mt-1 text-xs text-[var(--text2)]">
+                      <span className="font-medium text-[var(--text3)]">Host notes: </span>
                       {event.organizerNotes}
                     </p>
                   )}
@@ -274,20 +274,20 @@ const EventManagementTab = ({ setError }) => {
           busy={revoking}
         >
           <div className="space-y-4">
-            <p className="text-sm leading-relaxed text-gray-600">
+            <p className="text-sm leading-relaxed text-[var(--text2)]">
               The event and its ticket sales stay intact. The host loses management
               access, and this reason is saved in the audit trail and shown to them.
             </p>
 
             <div>
-              <label htmlFor="revoke-reason" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-gray-500">
+              <label htmlFor="revoke-reason" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[var(--text3)]">
                 Reason
               </label>
               <select
                 id="revoke-reason"
                 value={revokeReason}
                 onChange={(e) => setRevokeReason(e.target.value)}
-                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm outline-none"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--text)] outline-none"
               >
                 {REVOKE_REASONS.map((reason) => (
                   <option key={reason} value={reason}>{reason}</option>
@@ -296,7 +296,7 @@ const EventManagementTab = ({ setError }) => {
             </div>
 
             <div>
-              <label htmlFor="revoke-note" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-gray-500">
+              <label htmlFor="revoke-note" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[var(--text3)]">
                 Details {revokeReason === 'Other' ? '(required)' : '(optional)'}
               </label>
               <textarea
@@ -306,7 +306,7 @@ const EventManagementTab = ({ setError }) => {
                 maxLength={200}
                 rows={3}
                 placeholder="What happened?"
-                className="w-full resize-none rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm outline-none"
+                className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--text)] outline-none"
               />
             </div>
 
@@ -323,7 +323,7 @@ const EventManagementTab = ({ setError }) => {
                 type="button"
                 onClick={() => setRevokeTarget(null)}
                 disabled={revoking}
-                className="flex-1 rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50"
+                className="flex-1 rounded-xl bg-[var(--surface2)] px-4 py-2.5 text-sm font-bold text-[var(--text2)] transition-colors hover:bg-[var(--border)] disabled:opacity-50"
               >
                 Cancel
               </button>

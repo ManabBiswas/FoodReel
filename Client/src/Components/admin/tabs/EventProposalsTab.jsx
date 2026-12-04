@@ -83,8 +83,8 @@ const EventProposalsTab = ({ setError, onDataChanged }) => {
     return (
       <div className="p-8">
         <div className="grid grid-cols-1 gap-4 animate-pulse sm:grid-cols-2">
-          <div className="h-32 rounded-2xl bg-gray-100 p-4" />
-          <div className="h-24 rounded-2xl bg-gray-100 p-4" />
+          <div className="h-32 rounded-2xl bg-[var(--surface2)] p-4" />
+          <div className="h-24 rounded-2xl bg-[var(--surface2)] p-4" />
         </div>
       </div>
     )
@@ -94,8 +94,8 @@ const EventProposalsTab = ({ setError, onDataChanged }) => {
     <div className="p-6">
       {proposals.length === 0 ? (
         <div className="py-12 text-center">
-          <p className="text-gray-500">No proposals yet</p>
-          <p className="mt-2 text-sm text-gray-400">
+          <p className="text-[var(--text2)]">No proposals yet</p>
+          <p className="mt-2 text-sm text-[var(--text3)]">
             Users can submit event proposals for your review
           </p>
         </div>
@@ -104,44 +104,44 @@ const EventProposalsTab = ({ setError, onDataChanged }) => {
           {proposals.map((proposal) => (
             <div
               key={proposal._id}
-              className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition-all hover:border-gray-300 hover:shadow-md"
+              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm transition-all hover:border-[var(--border-hover)] hover:shadow-md"
             >
               <div className="p-5">
-                <h3 className="mb-1 font-serif text-lg font-bold text-gray-900">
+                <h3 className="mb-1 font-serif text-lg font-bold text-[var(--text)]">
                   {proposal.name}
                 </h3>
-                <p className="mb-3 line-clamp-3 text-sm text-gray-500">
+                <p className="mb-3 line-clamp-3 text-sm text-[var(--text2)]">
                   {proposal.description}
                 </p>
 
                 <div className="mb-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div>
-                    <span className="font-medium text-gray-400">Venue: </span>
-                    <span className="text-gray-700">
+                    <span className="font-medium text-[var(--text3)]">Venue: </span>
+                    <span className="text-[var(--text2)]">
                       {proposal.venue?.address}, {proposal.venue?.city}
                     </span>
                   </div>
                   <div>
-                    <span className="font-medium text-gray-400">Submitted: </span>
-                    <span className="text-gray-700">
+                    <span className="font-medium text-[var(--text3)]">Submitted: </span>
+                    <span className="text-[var(--text2)]">
                       {formatDate(proposal.createdAt)}
                     </span>
                   </div>
                   {proposal.venue?.gpsLoc && (
                     <div className="sm:col-span-2">
-                      <span className="font-medium text-gray-400">GPS: </span>
-                      <span className="break-all text-gray-700">{proposal.venue.gpsLoc}</span>
+                      <span className="font-medium text-[var(--text3)]">GPS: </span>
+                      <span className="break-all text-[var(--text2)]">{proposal.venue.gpsLoc}</span>
                     </div>
                   )}
                   {proposal.otherInfo && (
                     <div className="sm:col-span-2">
-                      <span className="font-medium text-gray-400">Notes: </span>
-                      <span className="text-gray-700">{proposal.otherInfo}</span>
+                      <span className="font-medium text-[var(--text3)]">Notes: </span>
+                      <span className="text-[var(--text2)]">{proposal.otherInfo}</span>
                     </div>
                   )}
                 </div>
 
-                <p className="mb-3 text-xs text-gray-400">
+                <p className="mb-3 text-xs text-[var(--text3)]">
                   Submitted by {proposal.user?.firstName || 'Unknown user'}
                   {proposal.user?.lastName ? ` ${proposal.user.lastName}` : ''}
                   {proposal.user?.email ? ` · ${proposal.user.email}` : ''}

@@ -158,7 +158,7 @@ router.get('/refunds/pending', isAdmin, adminRateLimiter, getPendingRefunds);
 
 // POST /api/admin/orders/:orderId/refund/decision - Approve or reject a refund
 // body: { decision: 'approve' | 'reject', note?: string }
-router.post('/orders/:orderId/refund/decision', isAdmin, adminRateLimiter, decidePendingRefund);
+router.post('/orders/:orderId/refund/decision', isAdmin, adminRateLimiter, orderIdParams, decidePendingRefund);
 
 // ============ PARTNER CANCELLATION REQUESTS ============
 // A partner whose food is already being prepared cannot cancel unilaterally.
