@@ -37,6 +37,30 @@ test('refund and contact endpoints exist on both sides of the wire', () => {
     }
 });
 
+test('every admin id-bearing route validates its path param', () => {
+    const middlewareFor = {
+        userId: 'userIdParams',
+        partnerId: 'partnerIdParams',
+        foodId: 'foodIdParams',
+        adId: 'adIdParams',
+        reviewId: 'reviewIdParams',
+        ticketId: 'ticketIdParams',
+        orderId: 'orderIdParams',
+        messageId: 'messageIdParams',
+        adminId: 'adminIdParams',
+    };
+    const lines = read('src/routes/admin.route.js').split(/\r?\n/);
+
+    for (const line of lines) {
+        if (!line.trim().startsWith('router.')) continue;
+        for (const [param, middleware] of Object.entries(middlewareFor)) {
+            if (line.includes(`:${param}`)) {
+                assert.ok(line.includes(middleware), `unvalidated :${param} in ${line.trim()}`);
+            }
+        }
+    }
+});
+
 test('both queues are mounted and reachable from the sidebar', () => {
     const dashboard = client('pages/Admin/AdminDashboard.jsx');
     const constants = client('Components/admin/adminConstants.jsx');

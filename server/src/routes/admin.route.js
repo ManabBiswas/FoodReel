@@ -25,6 +25,30 @@ const orderIdParams = validateParams({
     orderId: { check: isObjectId, message: 'orderId must be a valid id' }
 });
 
+const userIdParams = validateParams({
+    userId: { check: isObjectId, message: 'userId must be a valid id' }
+});
+
+const partnerIdParams = validateParams({
+    partnerId: { check: isObjectId, message: 'partnerId must be a valid id' }
+});
+
+const foodIdParams = validateParams({
+    foodId: { check: isObjectId, message: 'foodId must be a valid id' }
+});
+
+const adIdParams = validateParams({
+    adId: { check: isObjectId, message: 'adId must be a valid id' }
+});
+
+const reviewIdParams = validateParams({
+    reviewId: { check: isObjectId, message: 'reviewId must be a valid id' }
+});
+
+const ticketIdParams = validateParams({
+    ticketId: { check: isObjectId, message: 'ticketId must be a valid id' }
+});
+
 // ============ AUTH ROUTES ============
 // POST /api/admin/login - Admin login (rate-limited: unauthenticated endpoint to stop brute force)
 router.post('/login', adminRateLimiter, adminController.login);
@@ -66,68 +90,68 @@ router.put('/admins/:adminId/active', isAdmin, adminIdParams, adminController.to
 router.get('/users', isAdmin, adminController.getAllUsers);
 
 // GET /api/admin/users/:userId - Get user details
-router.get('/users/:userId', isAdmin, adminController.getUserDetails);
+router.get('/users/:userId', isAdmin, userIdParams, adminController.getUserDetails);
 
 // PUT /api/admin/users/:userId/block - Block/Unblock user
-router.put('/users/:userId/block', isAdmin, adminController.toggleUserBlock);
+router.put('/users/:userId/block', isAdmin, userIdParams, adminController.toggleUserBlock);
 
 // DELETE /api/admin/users/:userId - Delete user account
-router.delete('/users/:userId', isAdmin, adminController.deleteUser);
+router.delete('/users/:userId', isAdmin, userIdParams, adminController.deleteUser);
 
 // ============ PARTNER MANAGEMENT ROUTES ============
 // GET /api/admin/partners - Get all food partners
 router.get('/partners', isAdmin, adminController.getAllPartners);
 
 // GET /api/admin/partners/:partnerId - Get partner details
-router.get('/partners/:partnerId', isAdmin, adminController.getPartnerDetails);
+router.get('/partners/:partnerId', isAdmin, partnerIdParams, adminController.getPartnerDetails);
 
 // PUT /api/admin/partners/:partnerId/verify - Verify/Unverify partner
-router.put('/partners/:partnerId/verify', isAdmin, adminController.togglePartnerVerification);
+router.put('/partners/:partnerId/verify', isAdmin, partnerIdParams, adminController.togglePartnerVerification);
 
 // PUT /api/admin/partners/:partnerId/block - Block/Unblock partner
-router.put('/partners/:partnerId/block', isAdmin, adminController.togglePartnerBlock);
+router.put('/partners/:partnerId/block', isAdmin, partnerIdParams, adminController.togglePartnerBlock);
 
 // DELETE /api/admin/partners/:partnerId - Delete partner account
-router.delete('/partners/:partnerId', isAdmin, adminController.deletePartner);
+router.delete('/partners/:partnerId', isAdmin, partnerIdParams, adminController.deletePartner);
 
 // ============ CONTENT MODERATION ROUTES ============
 // GET /api/admin/food-items - Get all food items (for moderation)
 router.get('/food-items', isAdmin, adminController.getAllFoodItems);
 
 // GET /api/admin/food-items/:foodId - Get food item details
-router.get('/food-items/:foodId', isAdmin, adminController.getFoodItemDetails);
+router.get('/food-items/:foodId', isAdmin, foodIdParams, adminController.getFoodItemDetails);
 
 // PUT /api/admin/food-items/:foodId/approve - Approve/Reject food item
-router.put('/food-items/:foodId/approve', isAdmin, adminController.approveFoodItem);
+router.put('/food-items/:foodId/approve', isAdmin, foodIdParams, adminController.approveFoodItem);
 
 // DELETE /api/admin/food-items/:foodId - Delete food item
-router.delete('/food-items/:foodId', isAdmin, adminController.deleteFoodItem);
+router.delete('/food-items/:foodId', isAdmin, foodIdParams, adminController.deleteFoodItem);
 
 // GET /api/admin/advertisements - Get all advertisements (for moderation)
 router.get('/advertisements', isAdmin, adminController.getAllAdvertisements);
 
 // PUT /api/admin/advertisements/:adId/approve - Approve/Reject advertisement
-router.put('/advertisements/:adId/approve', isAdmin, adminController.approveAdvertisement);
+router.put('/advertisements/:adId/approve', isAdmin, adIdParams, adminController.approveAdvertisement);
 
 // DELETE /api/admin/advertisements/:adId - Delete advertisement
-router.delete('/advertisements/:adId', isAdmin, adminController.deleteAdvertisement);
+router.delete('/advertisements/:adId', isAdmin, adIdParams, adminController.deleteAdvertisement);
 
 // ============ REVIEW & REPORT MANAGEMENT ============
 // GET /api/admin/reviews - Get all reviews
 router.get('/reviews', isAdmin, adminController.getAllReviews);
 
 // DELETE /api/admin/reviews/:reviewId - Delete review
-router.delete('/reviews/:reviewId', isAdmin, adminController.deleteReview);
+router.delete('/reviews/:reviewId', isAdmin, reviewIdParams, adminController.deleteReview);
 
 // PATCH /api/admin/reviews/:reviewId/status - Moderate review (pending/approved/rejected/flagged)
-router.patch('/reviews/:reviewId/status', isAdmin, adminController.updateReviewStatus);
+router.patch('/reviews/:reviewId/status', isAdmin, reviewIdParams, adminController.updateReviewStatus);
 
 // ============ ORDERS MANAGEMENT ============
 // GET /api/admin/orders - Get all orders
 router.get('/orders', isAdmin, adminController.getAllOrders);
 
 // GET /api/admin/orders/:orderId - Get order details
-router.get('/orders/:orderId', isAdmin, adminController.getOrderDetails);
+router.get('/orders/:orderId', isAdmin, orderIdParams, adminController.getOrderDetails);
 
 // POST /api/admin/orders/:orderId/cancel - Admin cancels a live order
 // (stranded orders from blocked partners). Paid orders auto-refund.
@@ -148,7 +172,7 @@ router.get('/analytics/partners', isAdmin, adminController.getPartnerAnalytics);
 router.get('/support-tickets', isAdmin, adminController.getSupportTickets);
 
 // PUT /api/admin/support-tickets/:ticketId - Update support ticket status
-router.put('/support-tickets/:ticketId', isAdmin, adminController.updateSupportTicket);
+router.put('/support-tickets/:ticketId', isAdmin, ticketIdParams, adminController.updateSupportTicket);
 
 // ============ REFUND APPROVAL ROUTES ============
 // A partner cancellation parks the refund in pending_approval. These are the only ways out, so they must exist or the customer's money is stranded.
@@ -169,6 +193,6 @@ router.get('/cancel-requests', isAdmin, adminRateLimiter, getPendingCancelReques
 
 // POST /api/admin/orders/:orderId/cancel-request/decision - Approve or reject a request
 // body: { decision: 'approve' | 'reject', note?: string }
-router.post('/orders/:orderId/cancel-request/decision', isAdmin, adminRateLimiter, decideCancelRequest);
+router.post('/orders/:orderId/cancel-request/decision', isAdmin, adminRateLimiter, orderIdParams, decideCancelRequest);
 
 export default router;
