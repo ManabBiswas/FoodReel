@@ -6,6 +6,7 @@ import orderModel from "../models/order.model.js";
 import reviewModel from "../models/review.model.js";
 import advertisementModel from "../models/advertisement.model.js";
 import eventProposalModel from "../models/EventProposal.model.js";
+import contactMessageModel from "../models/contactMessage.model.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import emailService from "../services/email.service.js";
@@ -1192,12 +1193,16 @@ async function getAdminAlerts(req, res) {
         const reviewFilter = { status: { $in: ['pending', 'flagged'] } };
         const proposalFilter = { status: 'pending' };
         const partnerFilter = { verified: { $ne: true }, isActive: { $ne: false }, isBlocked: { $ne: true } };
+        const refundFilter = { 'cancellation.refundStatus': 'pending_approval' };
+        const contactFilter = { status: 'new' };
 
         const [
             cancelCount, cancelOldest,
             reviewCount, reviewLatest,
             proposalCount, proposalLatest,
             partnerCount, partnerLatest,
+            refundCount, refundOldest,
+            contactCount, contactLatest,
             latestOrder, orders24h, newUsers24h,
         ] = await Promise.all([
             orderModel.countDocuments(cancelFilter),
@@ -1208,6 +1213,10 @@ async function getAdminAlerts(req, res) {
             eventProposalModel.findOne(proposalFilter).sort({ createdAt: -1 }).select('name createdAt').lean(),
             foodPartnerModel.countDocuments(partnerFilter),
             foodPartnerModel.findOne(partnerFilter).sort({ createdAt: -1 }).select('companyName createdAt').lean(),
+            orderModel.countDocuments(refundFilter),
+            orderModel.findOne(refundFilter).sort({ 'cancellation.cancelledAt': 1 }).select('cancellation.cancelledAt cancellation.refundAmount').lean(),
+            contactMessageModel.countDocuments(contactFilter),
+            contactMessageModel.findOne(contactFilter).sort({ createdAt: -1 }).select('name createdAt').lean(),
             orderModel.findOne().sort({ createdAt: -1 }).select('_id status createdAt pricing.totalAmount').lean(),
             orderModel.countDocuments({ createdAt: { $gte: since24h } }),
             userModel.countDocuments({ createdAt: { $gte: since24h } }),
@@ -1224,6 +1233,19 @@ async function getAdminAlerts(req, res) {
                 subtitle: 'A partner wants to cancel a prepared order',
                 tab: 'cancels',
                 at: cancelOldest?.cancelRequest?.requestedAt || null,
+            });
+        }
+        if (refundCount > 0) {
+            alerts.push({
+                id: 'refunds',
+                priority: 'urgent',
+                count: refundCount,
+                title: 'Refunds awaiting approval',
+                subtitle: refundOldest?.cancellation?.refundAmount
+                    ? `₹${refundOldest.cancellation.refundAmount} waiting since the partner cancellation`
+                    : 'Partner cancellations need a refund decision',
+                tab: 'refunds',
+                at: refundOldest?.cancellation?.cancelledAt || null,
             });
         }
         if (reviewCount > 0) {
@@ -1257,6 +1279,18 @@ async function getAdminAlerts(req, res) {
                 subtitle: partnerLatest?.companyName ? `“${partnerLatest.companyName}” joined recently` : 'New partners to verify',
                 tab: 'partners',
                 at: partnerLatest?.createdAt || null,
+            });
+        }
+
+        if (contactCount > 0) {
+            alerts.push({
+                id: 'contactMessages',
+                priority: 'task',
+                count: contactCount,
+                title: 'Contact messages',
+                subtitle: contactLatest?.name ? `“${contactLatest.name}” wrote in` : 'New messages from the contact form',
+                tab: 'contact',
+                at: contactLatest?.createdAt || null,
             });
         }
 

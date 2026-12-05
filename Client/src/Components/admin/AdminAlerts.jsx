@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react'
 import {
-  AlertCircle, ArrowRight, BellRing, CheckCircle, ChefHat, RefreshCw,
-  ShoppingBag, Star, Store, Users, X, Zap,
+  AlertCircle, ArrowRight, BellRing, CheckCircle, ChefHat, Mail, RefreshCw,
+  RotateCcw, ShoppingBag, Star, Store, Users, X, Zap,
 } from 'lucide-react'
 
 /* Instant alerts — derives its rows from GET /api/admin/alerts (see
@@ -13,6 +13,8 @@ const ICONS = {
   reviews: Star,
   proposals: Zap,
   partners: Store,
+  refunds: RotateCcw,
+  contactMessages: Mail,
   latestOrder: ShoppingBag,
   orders24h: ShoppingBag,
   newUsers24h: Users,
