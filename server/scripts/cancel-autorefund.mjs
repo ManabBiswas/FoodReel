@@ -52,7 +52,7 @@ const run = async () => {
     const cancel = async (order) => {
         const res = await fetch(`${BASE}/api/orders/${order._id}/cancel`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Cookie: `token=${token}` },
+            headers: { 'Content-Type': 'application/json', Cookie: `userToken=${token}` },
             body: JSON.stringify({ reason: 'changed my mind' }),
         });
         return { status: res.status, json: await res.json().catch(() => ({})) };

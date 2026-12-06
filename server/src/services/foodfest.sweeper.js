@@ -1,7 +1,12 @@
 import FoodFestTicket from "../models/FoodFestTicket.model.js";
+import FoodFestEvent from "../models/FoodFestEvent.model.js";
 import mongoose from "mongoose";
 import { supportsTransactions } from "./transactionSupport.js";
 import { expireTicketAndReleaseSeat, releaseReservedSeat } from "./foodfest.seat.service.js";
+import { refundUnfinalisedTicket } from "./foodfest.ticket.service.js";
+
+const REFUND_BATCH_SIZE = 20;
+const CANCELLED_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 let sweeperInterval = null;
 let isRunning = false;
@@ -72,7 +77,61 @@ const expirePendingTickets = async () => {
     }
 
     const repaired = await repairPendingSeatReleases(useTransaction);
-    return { expired, repaired };
+    const queued = await queueMissedCancelledTickets();
+    const refunds = await drainCancelledEventRefunds();
+    return { expired, repaired, queued, refunds };
+};
+
+/**
+ * A payment verification already in flight when an event is cancelled can
+ * commit a valid ticket after the cancel update ran. Re-queue those. The
+ * lookback is finite because cancellation is terminal; a week covers any
+ * request that slow.
+ */
+const queueMissedCancelledTickets = async () => {
+    const events = await FoodFestEvent.find({
+        status: 'cancelled',
+        cancelledAt: { $gte: new Date(Date.now() - CANCELLED_LOOKBACK_MS) }
+    }).select('_id').lean();
+
+    if (events.length === 0) return 0;
+
+    const result = await FoodFestTicket.updateMany(
+        { eventId: { $in: events.map((event) => event._id) }, status: 'valid' },
+        { $set: { status: 'refund_pending', cancelledAt: new Date() } }
+    );
+    return result.modifiedCount;
+};
+
+/** Drain the refund queue in small batches so one slow gateway call never
+ *  blocks the rest of the sweep. Failures keep `refund_pending`, so the next
+ *  sweep retries them. */
+const drainCancelledEventRefunds = async () => {
+    const tickets = await FoodFestTicket.find({
+        status: 'refund_pending',
+        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null }
+    }).limit(REFUND_BATCH_SIZE);
+
+    let refunded = 0;
+
+    if (tickets.length) {
+        console.log(`Sweeper: refunding ${tickets.length} cancelled-event ticket(s)`);
+    }
+
+    for (const ticket of tickets) {
+        try {
+            const result = await refundUnfinalisedTicket(
+                ticket,
+                ticket.paymentDetails.razorpayPaymentId,
+                'Event cancelled'
+            );
+            if (result.refunded) refunded++;
+        } catch (error) {
+            console.error(`Failed to refund cancelled-event ticket ${ticket._id}:`, error.message);
+        }
+    }
+
+    return { attempted: tickets.length, refunded };
 };
 
 /**

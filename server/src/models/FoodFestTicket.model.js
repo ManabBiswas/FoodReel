@@ -18,7 +18,7 @@ const foodFestTicketSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['pending_payment', 'valid', 'used', 'refunded', 'cancelled', 'expired'],
+        enum: ['pending_payment', 'valid', 'used', 'refund_pending', 'refunded', 'cancelled', 'expired'],
         default: 'pending_payment',
         required: true
     },
@@ -70,7 +70,8 @@ const foodFestTicketSchema = new mongoose.Schema({
     },
     refundClaimedAt: { type: Date },
     refundId: { type: String },
-    refundedAt: { type: Date }
+    refundedAt: { type: Date },
+    cancelledAt: { type: Date }
 }, {
     timestamps: true
 });

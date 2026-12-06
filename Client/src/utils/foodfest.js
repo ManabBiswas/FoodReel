@@ -142,6 +142,12 @@ export const TICKET_STATUS_META = {
     text: '#991B1B',
     border: '#FCA5A5',
   },
+  refund_pending: {
+    label: 'Refund processing',
+    bg: '#DBEAFE',
+    text: '#1E40AF',
+    border: '#93C5FD',
+  },
   refunded: {
     label: 'Refunded',
     bg: '#DBEAFE',

@@ -122,6 +122,18 @@ const foodFestEventSchema = new mongoose.Schema({
         trim: true,
         maxlength: 300
     },
+    cancelledAt: {
+        type: Date
+    },
+    cancelledBy: {
+        type: String,
+        enum: ['admin', 'organizer']
+    },
+    cancellationReason: {
+        type: String,
+        trim: true,
+        maxlength: 300
+    },
     stats: {
         ticketsSold: { type: Number, default: 0 },
         totalRevenue: { type: Number, default: 0 },

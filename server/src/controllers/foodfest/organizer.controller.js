@@ -9,6 +9,7 @@ import { decideApplication } from "./application.admin.controller.js";
 import userModel from "../../models/user.Model.js";
 import { serverFail } from "../../utils/apiError.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
+import { cancelEventAndQueueRefunds } from "../../services/foodfest.cancellation.service.js";
 
 const EVENT_UPDATABLE = [
     'name',
@@ -623,6 +624,42 @@ export const completeMyEvent = async (req, res) => {
         await event.save();
 
         res.status(200).json({ success: true, message: "Event marked as completed", event });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// PATCH /api/foodfest/organizer/events/:eventId/cancel
+export const cancelMyEvent = async (req, res) => {
+    try {
+        const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+        if (reason.length < 5 || reason.length > 300) {
+            return res.status(400).json({
+                success: false,
+                message: "A reason of 5-300 characters is required to cancel an event"
+            });
+        }
+
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+
+        const result = await cancelEventAndQueueRefunds({
+            eventId: access.event._id,
+            by: 'organizer',
+            reason
+        });
+        if (!result.ok) {
+            return res.status(result.status).json({ success: false, message: result.message });
+        }
+
+        res.status(200).json({
+            success: true,
+            message: `Event cancelled. ${result.refunding} ticket(s) queued for refund.`,
+            event: result.event,
+            refunding: result.refunding
+        });
     } catch (error) {
         serverFail(res, error);
     }

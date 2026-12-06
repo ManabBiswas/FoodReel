@@ -8,6 +8,7 @@ import FoodFestStallApplication from "../../models/FoodFestStallApplication.mode
 import FoodFestStallReview from "../../models/FoodFestStallReview.model.js";
 import EventProposal from "../../models/EventProposal.model.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
+import { cancelEventAndQueueRefunds } from "../../services/foodfest.cancellation.service.js";
 import mongoose from "mongoose";
 
 const EVENT_UPDATABLE = ['name', 'description', 'venue', 'startTime', 'endTime', 'salesStart', 'salesEnd', 'bannerImage'];
@@ -23,7 +24,7 @@ const pickFields = (body, allowed) => { //pick fields means only the ones that a
 };
 
 // Ticket states that represent real buyers
-const LIVE_TICKET_STATUSES = ['pending_payment', 'valid', 'used'];
+const LIVE_TICKET_STATUSES = ['pending_payment', 'valid', 'used', 'refund_pending'];
 
 export const createEvent = async (req, res) => {
     try {
@@ -427,6 +428,40 @@ export const completeEvent = async (req, res) => {
         await event.save();
 
         res.status(200).json({ success: true, message: "Event marked as completed", event });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+/**
+ * PATCH /api/foodfest/admin/events/:eventId/cancel
+ * Stop the event and queue every paid, unused ticket for a full refund
+ */
+export const cancelEvent = async (req, res) => {
+    try {
+        const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+        if (reason.length < 5 || reason.length > 300) {
+            return res.status(400).json({
+                success: false,
+                message: "A reason of 5-300 characters is required to cancel an event"
+            });
+        }
+
+        const result = await cancelEventAndQueueRefunds({
+            eventId: req.params.eventId,
+            by: 'admin',
+            reason
+        });
+        if (!result.ok) {
+            return res.status(result.status).json({ success: false, message: result.message });
+        }
+
+        res.status(200).json({
+            success: true,
+            message: `Event cancelled. ${result.refunding} ticket(s) queued for refund.`,
+            event: result.event,
+            refunding: result.refunding
+        });
     } catch (error) {
         serverFail(res, error);
     }

@@ -17,6 +17,7 @@ import {
     publishEvent,
     goLiveEvent,
     completeEvent,
+    cancelEvent,
     setOrganizerAccess
 } from '../../controllers/foodfest/event.admin.controller.js';
 import {
@@ -79,6 +80,7 @@ router.get('/events/:eventId/capacity-check', isAdmin, eventIdParams, checkCapac
 router.patch('/events/:eventId/publish', isAdmin, eventIdParams, publishEvent);
 router.patch('/events/:eventId/go-live', isAdmin, eventIdParams, goLiveEvent);
 router.patch('/events/:eventId/complete', isAdmin, eventIdParams, completeEvent);
+router.patch('/events/:eventId/cancel', isAdmin, eventIdParams, cancelEvent);
 
 // Organizer powers for user-hosted events
 router.patch('/events/:eventId/organizer-access', isAdmin, eventIdParams, setOrganizerAccess);

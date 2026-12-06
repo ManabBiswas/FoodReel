@@ -217,7 +217,11 @@ const recordRefund = async (ticket, refundId) => {
     }
 };
 
-const refundUnfinalisedTicket = async (ticket, paymentId) => {
+export const refundUnfinalisedTicket = async (
+    ticket,
+    paymentId,
+    reason = "Ticket expired before payment confirmation"
+) => {
     const staleBefore = new Date(Date.now() - REFUND_CLAIM_TTL_MS);
 
     const claimed = await FoodFestTicket.findOneAndUpdate(
@@ -278,7 +282,7 @@ const refundUnfinalisedTicket = async (ticket, paymentId) => {
         result = await paymentService.refundPayment(paymentId, amount, {
             kind: "foodfest_ticket",
             ticketId: String(ticket._id),
-            reason: "Ticket expired before payment confirmation"
+            reason
         });
 
         if (!result?.refund?.id) {

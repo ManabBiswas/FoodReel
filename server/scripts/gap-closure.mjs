@@ -78,13 +78,13 @@ const run = async () => {
 
     const asCustomer = await fetch(`${BASE}/api/payment/refund`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${userToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `userToken=${userToken}` },
         body: JSON.stringify({ orderId: String(o1._id) }),
     });
     console.log(`   customer tries the removed refund endpoint: ${asCustomer.status}`);
     check('customer refund endpoint is removed (refunds only via the cancellation flow)', asCustomer.status === 404, `got ${asCustomer.status}`);
 
-    const queue = await fetch(`${BASE}/api/admin/refunds/pending`, { headers: { Cookie: `token=${adminToken}` } });
+    const queue = await fetch(`${BASE}/api/admin/refunds/pending`, { headers: { Cookie: `adminToken=${adminToken}` } });
     const qj = await queue.json().catch(() => ({}));
     console.log(`   admin queue: ${queue.status}, ${qj.refunds?.length ?? 0} awaiting`);
     check('admin queue lists the awaiting refund', queue.status === 200 && (qj.refunds?.length ?? 0) >= 1);
@@ -97,7 +97,7 @@ const run = async () => {
     // but rejection must work purely on state.
     const rejected = await fetch(`${BASE}/api/admin/orders/${o1._id}/refund/decision`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${adminToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `adminToken=${adminToken}` },
         body: JSON.stringify({ decision: 'reject', note: 'item was already prepared' }),
     });
     const rj = await rejected.json().catch(() => ({}));
@@ -111,7 +111,7 @@ const run = async () => {
     }));
     const approved = await fetch(`${BASE}/api/admin/orders/${o1b._id}/refund/decision`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${adminToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `adminToken=${adminToken}` },
         body: JSON.stringify({ decision: 'approve' }),
     });
     const a1b = await orderModel.findById(o1b._id).lean();
@@ -120,7 +120,7 @@ const run = async () => {
 
     const twice = await fetch(`${BASE}/api/admin/orders/${o1b._id}/refund/decision`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${adminToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `adminToken=${adminToken}` },
         body: JSON.stringify({ decision: 'approve' }),
     });
     check('a second approval is refused, not double-refunded', twice.status >= 400, `got ${twice.status}`);
@@ -137,7 +137,7 @@ const run = async () => {
     const post = () =>
         fetch(`${BASE}/api/orders`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Cookie: `token=${userToken}`, 'Idempotency-Key': key },
+            headers: { 'Content-Type': 'application/json', Cookie: `userToken=${userToken}`, 'Idempotency-Key': key },
             body: JSON.stringify(payload),
         });
     const before = await orderModel.countDocuments({ user: user._id });
@@ -155,7 +155,7 @@ const run = async () => {
 
     const noKey = await fetch(`${BASE}/api/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${userToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `userToken=${userToken}` },
         body: JSON.stringify(payload),
     });
     check('requests without the header still work (backwards compatible)', noKey.status < 500, `got ${noKey.status}`);
@@ -164,7 +164,7 @@ const run = async () => {
     const burnKey = `gap-burn-${Date.now()}`;
     const bad = await fetch(`${BASE}/api/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${userToken}`, 'Idempotency-Key': burnKey },
+        headers: { 'Content-Type': 'application/json', Cookie: `userToken=${userToken}`, 'Idempotency-Key': burnKey },
         body: JSON.stringify({ items: [] }),
     });
     const burned = await idempotencyKeyModel.countDocuments({ key: burnKey });
@@ -179,7 +179,7 @@ const run = async () => {
     }));
     const gated = await fetch(`${BASE}/api/orders/partner/${unpaid._id}/status`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${partnerToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `partnerToken=${partnerToken}` },
         body: JSON.stringify({ status: 'confirmed' }),
     });
     const gj = await gated.json().catch(() => ({}));
@@ -195,7 +195,7 @@ const run = async () => {
     }));
     const codOk = await fetch(`${BASE}/api/orders/partner/${codOrder._id}/status`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Cookie: `token=${partnerToken}` },
+        headers: { 'Content-Type': 'application/json', Cookie: `partnerToken=${partnerToken}` },
         body: JSON.stringify({ status: 'confirmed' }),
     });
     const afterCod = await orderModel.findById(codOrder._id).lean();

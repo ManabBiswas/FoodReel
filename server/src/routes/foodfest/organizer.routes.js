@@ -16,6 +16,7 @@ import {
     publishMyEvent,
     goLiveMyEvent,
     completeMyEvent,
+    cancelMyEvent,
     listMyStalls,
     decideMyStall,
     listMyStallPositions,
@@ -66,5 +67,6 @@ router.delete('/events/:eventId/stall-positions/:positionId', deleteMyStallPosit
 router.patch('/events/:eventId/publish', publishMyEvent);
 router.patch('/events/:eventId/go-live', goLiveMyEvent);
 router.patch('/events/:eventId/complete', completeMyEvent);
+router.patch('/events/:eventId/cancel', cancelMyEvent);
 
 export default router;

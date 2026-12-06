@@ -30,6 +30,9 @@ const EventManagementTab = ({ setError }) => {
   const [revokeReason, setRevokeReason] = useState(REVOKE_REASONS[0])
   const [revokeNote, setRevokeNote] = useState('')
   const [revoking, setRevoking] = useState(false)
+  const [cancelTarget, setCancelTarget] = useState(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelling, setCancelling] = useState(false)
 
   const fetchEvents = useCallback(async () => {
     try {
@@ -81,6 +84,40 @@ const EventManagementTab = ({ setError }) => {
     setRevokeTarget(event)
     setRevokeReason(REVOKE_REASONS[0])
     setRevokeNote('')
+  }
+
+  const openCancel = (event) => {
+    setCancelTarget(event)
+    setCancelReason('')
+  }
+
+  const submitCancel = async () => {
+    const reason = cancelReason.trim()
+    if (reason.length < 5) {
+      showError('Add a reason of at least 5 characters.')
+      return
+    }
+
+    setCancelling(true)
+    try {
+      const res = await axios.patch(
+        API_ENDPOINTS.foodfest.adminCancelEvent(cancelTarget._id),
+        { reason },
+        { withCredentials: true }
+      )
+      if (res.data?.success) {
+        showSuccess(res.data.message || 'Event cancelled')
+        setCancelTarget(null)
+        fetchEvents()
+      } else {
+        showError(res.data?.message || 'Could not cancel the event')
+      }
+    } catch (err) {
+      console.error('Cancel event error:', err)
+      showError(err?.response?.data?.message || 'Could not cancel the event')
+    } finally {
+      setCancelling(false)
+    }
   }
 
   const submitRevoke = async () => {
@@ -246,19 +283,28 @@ const EventManagementTab = ({ setError }) => {
                     </button>
                   )}
                   {(event.status === 'published' || event.status === 'live') && (
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        runAction(
-                          event._id,
-                          API_ENDPOINTS.foodfest.adminCompleteEvent(event._id),
-                          `Mark "${event.name}" as completed?`
-                        )
-                      }
-                      className="rounded-lg bg-purple-100 px-3 py-1.5 text-xs font-bold text-purple-700 transition-colors hover:bg-purple-200 disabled:opacity-50"
-                    >
-                      Complete
-                    </button>
+                    <>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(
+                            event._id,
+                            API_ENDPOINTS.foodfest.adminCompleteEvent(event._id),
+                            `Mark "${event.name}" as completed?`
+                          )
+                        }
+                        className="rounded-lg bg-purple-100 px-3 py-1.5 text-xs font-bold text-purple-700 transition-colors hover:bg-purple-200 disabled:opacity-50"
+                      >
+                        Complete
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => openCancel(event)}
+                        className="rounded-lg bg-red-100 px-3 py-1.5 text-xs font-bold text-red-700 transition-colors hover:bg-red-200 disabled:opacity-50"
+                      >
+                        Cancel event
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -326,6 +372,55 @@ const EventManagementTab = ({ setError }) => {
                 className="flex-1 rounded-xl bg-[var(--surface2)] px-4 py-2.5 text-sm font-bold text-[var(--text2)] transition-colors hover:bg-[var(--border)] disabled:opacity-50"
               >
                 Cancel
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+      {cancelTarget && (
+        <ModalShell
+          title={`Cancel event — ${cancelTarget.name}`}
+          onClose={() => !cancelling && setCancelTarget(null)}
+          busy={cancelling}
+        >
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-[var(--text2)]">
+              Sales stop immediately. Every paid, unused ticket is queued for a full
+              refund in the background. Scanned tickets are not refunded. This cannot
+              be undone.
+            </p>
+
+            <div>
+              <label htmlFor="cancel-reason" className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[var(--text3)]">
+                Reason (saved on the event)
+              </label>
+              <textarea
+                id="cancel-reason"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                maxLength={300}
+                rows={3}
+                placeholder="Why is this event being cancelled?"
+                className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--text)] outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row-reverse">
+              <button
+                type="button"
+                onClick={submitCancel}
+                disabled={cancelling}
+                className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+              >
+                {cancelling ? 'Cancelling...' : 'Cancel event & refund'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={cancelling}
+                className="flex-1 rounded-xl bg-[var(--surface2)] px-4 py-2.5 text-sm font-bold text-[var(--text2)] transition-colors hover:bg-[var(--border)] disabled:opacity-50"
+              >
+                Keep event
               </button>
             </div>
           </div>

@@ -21,6 +21,7 @@ import {
   DoorOpen,
   PlayCircle,
   Flag,
+  Ban,
   Store
 } from 'lucide-react'
 import Navbar from '../../Components/Navbar'
@@ -63,6 +64,7 @@ const TICKET_FILTERS = [
   { value: 'valid', label: 'Valid' },
   { value: 'used', label: 'Scanned' },
   { value: 'pending_payment', label: 'Payment pending' },
+  { value: 'refund_pending', label: 'Refund processing' },
   { value: 'refunded', label: 'Refunded' },
   { value: 'cancelled', label: 'Cancelled' },
   { value: 'expired', label: 'Expired' }
@@ -322,15 +324,34 @@ const OrganizerDashboard = () => {
         url: API_ENDPOINTS.foodfest.organizerComplete(selectedEvent._id),
         confirm: `Mark "${selectedEvent.name}" as completed?`,
         success: 'Event completed'
+      },
+      cancel: {
+        url: API_ENDPOINTS.foodfest.organizerCancel(selectedEvent._id),
+        confirm: `Cancel "${selectedEvent.name}"? Sales stop and every paid, unused ticket is refunded. This cannot be undone.`,
+        success: 'Event cancelled; refunds are queued',
+        reason: `Why is "${selectedEvent.name}" being cancelled? This is saved on the event.`
       }
     }
 
     const action = actions[kind]
-    if (!action || !window.confirm(action.confirm)) return
+    if (!action) return
+
+    const body = {}
+    if (action.reason) {
+      const reason = window.prompt(action.reason)
+      if (reason === null) return
+      if (reason.trim().length < 5) {
+        showError('A reason of at least 5 characters is required.')
+        return
+      }
+      body.reason = reason.trim()
+    }
+
+    if (!window.confirm(action.confirm)) return
 
     setBusyAction(kind)
     try {
-      const res = await axios.patch(action.url, {}, { withCredentials: true })
+      const res = await axios.patch(action.url, body, { withCredentials: true })
       if (res.data?.success) {
         showSuccess(res.data.message || action.success)
         if (res.data.warnings?.length) {
@@ -576,6 +597,17 @@ const OrganizerDashboard = () => {
                             >
                               {busyAction === 'complete' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Flag className="h-4 w-4" aria-hidden="true" />}
                               Complete
+                            </button>
+                          )}
+                          {(detail.event.status === 'published' || detail.event.status === 'live') && (
+                            <button
+                              type="button"
+                              onClick={() => runLifecycle('cancel')}
+                              disabled={busyAction !== null}
+                              className="pressable inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 font-sans text-sm font-bold text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {busyAction === 'cancel' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Ban className="h-4 w-4" aria-hidden="true" />}
+                              Cancel event
                             </button>
                           )}
                         </div>
