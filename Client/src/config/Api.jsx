@@ -297,6 +297,8 @@ export const API_ENDPOINTS = {
     partnerAvailableEvents: `${BASE_URL}/foodfest/partner/available-events`,
     partnerApply: (eventId) => `${BASE_URL}/foodfest/partner/events/${eventId}/apply`,
     partnerToggleStall: (stallId) => `${BASE_URL}/foodfest/partner/stalls/${stallId}/toggle-open`,
+    partnerStallPayment: (stallId) => `${BASE_URL}/foodfest/partner/stalls/${stallId}/payments`,
+    partnerStallPaymentVerify: (stallId) => `${BASE_URL}/foodfest/partner/stalls/${stallId}/payments/verify`,
     partnerMyApplications: `${BASE_URL}/foodfest/partner/my-applications`,
 
     // Gate (admin-only today)

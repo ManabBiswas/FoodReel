@@ -11,6 +11,13 @@ async function isLoggedin(req, res, next) {
     }
     try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        // A password-reset token is not a session: it must never authenticate API/socket access directly (it is only valid at reset-password).
+        if (decoded.purpose === 'reset') {
+            return res.status(401).json({
+                isAuthenticated: false,
+                message: "Unauthorized"
+            });
+        }
         const user = await userModel.findById(decoded.id);
         
         if (!user) {

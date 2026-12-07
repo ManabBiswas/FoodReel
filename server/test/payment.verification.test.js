@@ -4,6 +4,7 @@ import {
     verifyPaymentBinding,
     verifyOrderBinding,
     verifyTicketPaymentBinding,
+    verifyStallPaymentBinding,
     toPaise,
     FAILURE,
 } from '../src/services/payment.verification.js';
@@ -450,5 +451,67 @@ describe('verifyTicketPaymentBinding � identity and amount only', () => {
         const result = ticketBinding(ticket);
         assert.equal(result.ok, false);
         assert.equal(result.code, FAILURE.ORDER_NOT_PAYMENT_CREATED);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// FoodFest stall payment binding
+// ---------------------------------------------------------------------------
+
+const makeStallApplication = (over = {}) => ({
+    _id: 'stall-1',
+    status: 'payment_pending',
+    bidAmount: 5000,
+    paymentDetails: {
+        razorpayOrderId: 'order_stall_1',
+        razorpayAmount: 500000, // paise
+    },
+    ...over,
+});
+
+const makeStallPayment = (over = {}) => ({
+    id: 'pay_stall_1',
+    order_id: 'order_stall_1',
+    amount: 500000,
+    currency: 'INR',
+    status: 'captured',
+    ...over,
+});
+
+const stallBinding = (application = makeStallApplication(), gatewayPayment = makeStallPayment()) =>
+    verifyStallPaymentBinding({
+        application,
+        razorpayOrderId: 'order_stall_1',
+        gatewayPayment,
+    });
+
+describe('verifyStallPaymentBinding — identity and amount only', () => {
+    test('accepts a captured payment bound to the application', () => {
+        const result = stallBinding();
+        assert.equal(result.ok, true, result.message);
+    });
+
+    test('rejects a payment for a different gateway order', () => {
+        const result = stallBinding(makeStallApplication(), makeStallPayment({ order_id: 'order_other' }));
+        assert.equal(result.ok, false);
+        assert.equal(result.code, FAILURE.PAYMENT_ORDER_MISMATCH);
+    });
+
+    test('rejects a mismatched amount', () => {
+        const result = stallBinding(makeStallApplication(), makeStallPayment({ amount: 100 }));
+        assert.equal(result.ok, false);
+        assert.equal(result.code, FAILURE.AMOUNT_MISMATCH);
+    });
+
+    test('falls back to bidAmount when razorpayAmount is absent', () => {
+        const application = makeStallApplication();
+        delete application.paymentDetails.razorpayAmount;
+        assert.equal(stallBinding(application).ok, true);
+    });
+
+    test('lets the finaliser decide terminal application states', () => {
+        for (const status of ['expired', 'approved']) {
+            assert.equal(stallBinding(makeStallApplication({ status })).ok, true, `${status} must reach the finaliser`);
+        }
     });
 });

@@ -3,7 +3,7 @@ import orderModel from "../models/order.model.js";
 import adminModel from "../models/admin.model.js";
 import foodPartnerModel from "../models/foodPartner.Model.js";
 import bcrypt from "bcrypt";
-import { hashPassword as hashNewPassword, verifyPassword } from "../utils/password.js";
+import { hashPassword as hashNewPassword, verifyPassword, hashCostOf } from "../utils/password.js";
 import jwt from "jsonwebtoken";
 import emailService from "../services/email.service.js";
 import storageService from "../services/storage.service.js";
@@ -13,6 +13,19 @@ import { serverFail, serverError } from "../utils/apiError.js";
 
 const REGISTER_TAKEN_MESSAGE =
     "Registration could not be completed with these details. If you already have an account, please log in or reset your password.";
+
+// Logout must revoke, not just clear the cookie: a copied token would otherwise stay valid for its full 7-day life. Bumping tokenVersion kills every outstanding token for the account. Best-effort by design — logout itself must never fail because the revocation write did.
+const revokeSession = async (model, token) => {
+    if (!token) return;
+    try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (decoded?.id && decoded.purpose !== 'reset') {
+            await model.updateOne({ _id: decoded.id }, { $inc: { tokenVersion: 1 } });
+        }
+    } catch {
+        // Token already invalid/expired: nothing left to revoke.
+    }
+};
 
 async function register(req, res) {
     try {
@@ -411,6 +424,7 @@ async function deleteAccount(req, res) {
 }
 
 async function logout(req, res) {
+    await revokeSession(userModel, req.cookies?.userToken);
     res.clearCookie('userToken', authCookieOptions(0));
     res.status(200).json({ message: "User logged out successfully" });
 
@@ -456,13 +470,29 @@ async function adminLogin(req, res) {
             });
         }
 
-        if (!timingSafeStringEqual(admin.code, code)) {
+        if (admin.isActive === false) {
             return res.status(400).json({
                 error: "Invalid email or code"
             });
         }
 
-        if (admin.isActive === false) {
+        
+        const storedCode = String(admin.code || '');
+        let codeOk;
+        if (hashCostOf(storedCode) !== null) {
+            codeOk = await verifyPassword(String(code), storedCode);
+        } else {
+            codeOk = timingSafeStringEqual(storedCode, String(code));
+            if (codeOk && typeof admin.save === 'function') {
+                try {
+                    admin.code = await hashNewPassword(String(code));
+                    await admin.save();
+                } catch (hashErr) {
+                    console.error('Admin code hash upgrade failed:', hashErr.message);
+                }
+            }
+        }
+        if (!codeOk) {
             return res.status(400).json({
                 error: "Invalid email or code"
             });
@@ -489,6 +519,7 @@ async function adminLogin(req, res) {
 
 async function adminLogout(req, res) {
     try {
+        await revokeSession(adminModel, req.cookies?.adminToken);
         res.clearCookie('adminToken', authCookieOptions(0));
         res.status(200).json({ message: "Admin logout successful" });
     } catch (error) {

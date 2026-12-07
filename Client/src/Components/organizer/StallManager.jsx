@@ -7,8 +7,10 @@ import { formatCurrency } from '../../utils/foodfest'
 
 const APP_STATUS = {
   pending: { label: 'Pending review', bg: '#FEF3C7', text: '#92400E', border: '#FCD34D' },
+  payment_pending: { label: 'Awaiting payment', bg: '#DBEAFE', text: '#1D4ED8', border: '#93C5FD' },
   approved: { label: 'Approved', bg: '#DCFCE7', text: '#15803D', border: '#86EFAC' },
   rejected: { label: 'Rejected', bg: '#FEE2E2', text: '#991B1B', border: '#FCA5A5' },
+  expired: { label: 'Payment expired', bg: '#F3F4F6', text: '#6B7280', border: '#D1D5DB' },
 }
 
 const metaLine = (Icon, text) =>

@@ -45,7 +45,8 @@ export const initSocketIO = (httpServer) => {
             if (!token) return next(new Error("Authentication required"));
 
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
-            if (!decoded?.id) return next(new Error("Invalid token"));
+            // Reset tokens are not sessions (see isLoggedin middleware).
+            if (!decoded?.id || decoded.purpose === 'reset') return next(new Error("Invalid token"));
 
             const user = await userModel.findById(decoded.id).select('isBlocked tokenVersion');
             if (user) {

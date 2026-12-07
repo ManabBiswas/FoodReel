@@ -9,13 +9,15 @@ import { API_ENDPOINTS, axiosConfig } from '../../config/Api'
 import { swrFetcher } from '../../utils/fetcher'
 import { extractApiError, showError, showSuccess } from '../../utils/toast'
 import { formatCurrency, formatDateRange, formatDateTime } from '../../utils/foodfest'
-import { CalendarDays, MapPin, Store, Utensils, Plus, RefreshCw, LoaderCircle, CircleCheck, CircleX, CircleAlert, Check } from 'lucide-react'
+import { CalendarDays, MapPin, Store, Utensils, Plus, RefreshCw, LoaderCircle, CircleCheck, CircleX, CircleAlert, Check, CreditCard } from 'lucide-react'
 import { getImageKitThumbnail } from '../../utils/imagekit.utils'
 
 const APP_STATUS = {
   pending: { label: 'Pending review', bg: '#FEF3C7', text: '#92400E', border: '#FCD34D' },
+  payment_pending: { label: 'Awaiting payment', bg: '#DBEAFE', text: '#1D4ED8', border: '#93C5FD' },
   approved: { label: 'Approved', bg: '#DCFCE7', text: '#15803D', border: '#86EFAC' },
   rejected: { label: 'Rejected', bg: '#FEE2E2', text: '#991B1B', border: '#FCA5A5' },
+  expired: { label: 'Payment expired', bg: '#F3F4F6', text: '#6B7280', border: '#D1D5DB' },
 }
 
 const appStatusMeta = (status) =>
@@ -440,6 +442,7 @@ const ErrorBox = ({ message, onRetry }) => (
 const StallApplications = () => {
   const [applyEvent, setApplyEvent] = useState(null)
   const [togglingId, setTogglingId] = useState(null)
+  const [payingId, setPayingId] = useState(null)
 
   const {
     data: eventsData,
@@ -510,6 +513,74 @@ const StallApplications = () => {
         showError(extractApiError(err, 'Could not update the stall.'))
       } finally {
         setTogglingId(null)
+      }
+    },
+    [mutateApps]
+  )
+
+  // Pay an accepted bid inside its 24h window. The server creates (or returns) the Razorpay order; the webhook finalises even if this tab dies
+  const payStall = useCallback(
+    async (application) => {
+      if (typeof window.Razorpay !== 'function') {
+        showError('The payment gateway could not load. Disable any ad blocker and try again.')
+        return
+      }
+
+      setPayingId(application._id)
+      try {
+        const { data: order } = await axios.post(
+          API_ENDPOINTS.foodfest.partnerStallPayment(application._id),
+          {},
+          axiosConfig
+        )
+
+        const eventName =
+          application.eventId && typeof application.eventId === 'object' ? application.eventId.name : null
+
+        const checkout = new window.Razorpay({
+          key: order.keyId,
+          amount: Math.round(order.amount * 100),
+          currency: order.currency || 'INR',
+          name: 'FoodReel',
+          description: eventName ? `Stall fee - ${eventName}` : 'FoodFest stall fee',
+          order_id: order.razorpayOrderId,
+          notes: { stallId: String(application._id) },
+          theme: { color: '#ff6a00' },
+          handler: async (response) => {
+            try {
+              await axios.post(
+                API_ENDPOINTS.foodfest.partnerStallPaymentVerify(application._id),
+                {
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature,
+                  stallId: application._id,
+                },
+                axiosConfig
+              )
+              showSuccess('Stall fee paid. Your stall is confirmed.')
+            } catch (err) {
+              showError(extractApiError(err, 'Could not confirm the stall payment.'))
+            } finally {
+              setPayingId(null)
+              mutateApps()
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              setPayingId(null)
+              mutateApps()
+            },
+          },
+        })
+        checkout.on('payment.failed', (response) => {
+          setPayingId(null)
+          showError(response?.error?.description || 'The stall payment failed. You can try again.')
+        })
+        checkout.open()
+      } catch (err) {
+        setPayingId(null)
+        showError(extractApiError(err, 'Could not start the stall payment.'))
       }
     },
     [mutateApps]
@@ -741,6 +812,51 @@ const StallApplications = () => {
                         style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B' }}
                       >
                         <span className="font-bold">Reason:</span> {application.rejectionReason}
+                      </p>
+                    ) : null}
+
+                    {application.status === 'payment_pending' ? (
+                      <div
+                        className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-3"
+                        style={{ background: '#EFF6FF', border: '1px solid #BFDBFE' }}
+                      >
+                        <div>
+                          <p className="text-sm font-bold font-sans" style={{ color: 'var(--color-text-base)' }}>
+                            Pay your stall fee of {formatCurrency(application.bidAmount)}
+                          </p>
+                          <p className="text-xs font-sans" style={{ color: 'var(--color-text-muted)' }}>
+                            Complete payment
+                            {application.paymentExpiresAt
+                              ? ` by ${formatDateTime(application.paymentExpiresAt)}`
+                              : ''}
+                            {' '}to confirm your stall.
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => payStall(application)}
+                          disabled={payingId === application._id}
+                          className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold font-sans transition-colors disabled:opacity-50"
+                          style={{ background: 'var(--color-primary)', color: '#fff' }}
+                        >
+                          {payingId === application._id ? (
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <CreditCard className="h-4 w-4" />
+                          )}
+                          Pay now
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {application.status === 'expired' ? (
+                      <p
+                        className="mt-3 rounded-xl px-3 py-2 text-xs leading-relaxed font-sans"
+                        style={{ background: 'var(--color-surface-muted)', border: '1px solid var(--color-border-light)', color: 'var(--color-text-muted)' }}
+                      >
+                        Your payment window expired and the stall position was released.
+                        You can apply again if it is still open.
                       </p>
                     ) : null}
 

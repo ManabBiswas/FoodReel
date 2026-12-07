@@ -28,13 +28,18 @@ const foodPartnerModel = (await import('../src/models/foodPartner.Model.js')).de
 const orderModel = (await import('../src/models/order.model.js')).default;
 const emailService = (await import('../src/services/email.service.js')).default;
 const isLoggedin = (await import('../src/middlewares/isLoggedin.js')).default;
+const isUserOrPartner = (await import('../src/middlewares/isUserOrPartner.js')).default;
 const isAdmin = (await import('../src/middlewares/isAdmin.js')).default;
 const isFoodPartnerLoggedin = (await import('../src/middlewares/isFoodPartnerLoggedin.js')).default;
+const foodPartnerController = (await import('../src/controllers/foodPartner.controller.js')).default;
 const { handlePaymentFailure } = await import('../src/controllers/payment.controller.js');
 
 const realFindOne = adminModel.findOne.bind(adminModel);
 const realFindById = adminModel.findById.bind(adminModel);
 const realUserFindById = userModel.findById.bind(userModel);
+const realUserUpdateOne = userModel.updateOne.bind(userModel);
+const realAdminUpdateOne = adminModel.updateOne.bind(adminModel);
+const realPartnerUpdateOne = foodPartnerModel.updateOne.bind(foodPartnerModel);
 const realPartnerFindById = foodPartnerModel.findById.bind(foodPartnerModel);
 const realOrderFindOne = orderModel.findOne.bind(orderModel);
 const realOrderFindOneAndUpdate = orderModel.findOneAndUpdate.bind(orderModel);
@@ -43,8 +48,11 @@ const realSendPasswordResetEmail = emailService.sendPasswordResetEmail;
 after(() => {
     adminModel.findOne = realFindOne;
     adminModel.findById = realFindById;
+    adminModel.updateOne = realAdminUpdateOne;
     userModel.findById = realUserFindById;
+    userModel.updateOne = realUserUpdateOne;
     foodPartnerModel.findById = realPartnerFindById;
+    foodPartnerModel.updateOne = realPartnerUpdateOne;
     orderModel.findOne = realOrderFindOne;
     orderModel.findOneAndUpdate = realOrderFindOneAndUpdate;
     emailService.sendPasswordResetEmail = realSendPasswordResetEmail;
@@ -61,13 +69,11 @@ const fakeRes = () => {
 
 // ---------- admin kill switch across ALL entry points ----------
 
-test('POST /api/admin/login refuses a deactivated admin', async () => {
-    adminModel.findOne = async () => ({ _id: 'a1', email: 'x@y.z', code: '1234', isActive: false });
-    const res = fakeRes();
-    await adminController.login({ body: { email: 'x@y.z', code: '1234' } }, res);
-    assert.equal(res.cookieSet, false, 'no token may be issued');
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.body.error, 'Invalid email or code', 'must be indistinguishable from a bad code');
+// ---------- the loose duplicate admin login door stays closed ----------
+
+test('there is no POST /api/admin/login behind the loose dashboard limiter', () => {
+    const routes = read('src/routes/admin.route.js');
+    assert.equal(routes.includes("router.post('/login'"), false, 'admin login must exist only at /api/auth/admin/login');
 });
 
 test('auth.controller adminLogin refuses a deactivated admin', async () => {
@@ -76,6 +82,108 @@ test('auth.controller adminLogin refuses a deactivated admin', async () => {
     await authController.adminLogin({ body: { email: 'x@y.z', code: '1234' } }, res);
     assert.equal(res.cookieSet, false);
     assert.equal(res.statusCode, 400);
+});
+
+// ---------- Batch 1: reset tokens are not sessions ----------
+
+const resetTokenFor = (id, kind = 'user') =>
+    jwt.sign({ id, kind, purpose: 'reset', tv: 0 }, process.env.JWT_SECRET, { expiresIn: '10m' });
+
+test('a reset-purpose token is rejected by isLoggedin before any DB lookup', async () => {
+    let reached = false;
+    const res = fakeRes();
+    await isLoggedin({ cookies: { userToken: resetTokenFor('u1') } }, res, () => { reached = true; });
+    assert.equal(reached, false);
+    assert.equal(res.statusCode, 401);
+});
+
+test('a reset-purpose token is rejected by isFoodPartnerLoggedin and isUserOrPartner', async () => {
+    let reached = false;
+    const res1 = fakeRes();
+    await isFoodPartnerLoggedin(
+        { cookies: { partnerToken: resetTokenFor('p1', 'partner') } }, res1, () => { reached = true; });
+    assert.equal(reached, false);
+    assert.equal(res1.statusCode, 401);
+
+    const res2 = fakeRes();
+    await isUserOrPartner({ cookies: { userToken: resetTokenFor('u1') } }, res2, () => { reached = true; });
+    assert.equal(reached, false);
+    assert.equal(res2.statusCode, 401);
+});
+
+// ---------- Batch 1: logout and block revoke tokens ----------
+
+test('user logout bumps tokenVersion so a copied cookie dies', async () => {
+    const calls = [];
+    userModel.updateOne = async (...args) => { calls.push(args); return { modifiedCount: 1 }; };
+    const token = jwt.sign({ id: 'u1', tv: 0 }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const res = fakeRes();
+    await authController.logout({ cookies: { userToken: token } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].$inc.tokenVersion, 1);
+});
+
+test('partner logout bumps tokenVersion so a copied cookie dies', async () => {
+    const calls = [];
+    foodPartnerModel.updateOne = async (...args) => { calls.push(args); return { modifiedCount: 1 }; };
+    const token = jwt.sign({ id: 'p1', tv: 0 }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const res = fakeRes();
+    await foodPartnerController.logout({ cookies: { partnerToken: token } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].$inc.tokenVersion, 1);
+});
+
+test('blocking/unblocking a user bumps tokenVersion so old sessions cannot resurrect', async () => {
+    const fakeUser = {
+        _id: 'u9', email: 'u9@test.local', isBlocked: false, tokenVersion: 3,
+        save: async () => {}
+    };
+    userModel.findById = async () => fakeUser;
+    const res = fakeRes();
+    await adminController.toggleUserBlock({ params: { userId: 'u9' } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(fakeUser.isBlocked, true);
+    assert.equal(fakeUser.tokenVersion, 4);
+});
+
+// ---------- Batch 1: admin codes upgrade to bcrypt on login ----------
+
+test('a plaintext admin code logs in once, then is stored only as a hash', async () => {
+    const admin = {
+        _id: 'a9', email: 'x@y.z', code: '1234', isActive: true, tokenVersion: 0,
+        firstName: 'Root', lastName: 'Admin', saveCount: 0,
+        async save() { this.saveCount += 1; }
+    };
+    adminModel.findOne = async () => admin;
+
+    const first = fakeRes();
+    await authController.adminLogin({ body: { email: 'x@y.z', code: '1234' } }, first);
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.cookieSet, true);
+    assert.equal(admin.saveCount, 1, 'plaintext code upgraded on login');
+    assert.match(admin.code, /^\$2[aby]?\$12\$/, 'stored code is now a bcrypt hash');
+    assert.notEqual(admin.code, '1234');
+
+    const wrong = fakeRes();
+    await authController.adminLogin({ body: { email: 'x@y.z', code: '9999' } }, wrong);
+    assert.equal(wrong.statusCode, 400);
+    assert.equal(wrong.cookieSet, false);
+
+    const second = fakeRes();
+    await authController.adminLogin({ body: { email: 'x@y.z', code: '1234' } }, second);
+    assert.equal(second.statusCode, 200, 'hashed code still logs in');
+    assert.equal(admin.saveCount, 1, 'no second upgrade write');
+});
+
+// ---------- Batch 1: boot order ----------
+
+test('server.js connects to the DB before it starts listening', () => {
+    const src = read('server.js');
+    const connectAt = src.indexOf('await connectDB()');
+    assert.ok(connectAt > -1, 'connect is awaited at boot');
+    assert.ok(connectAt < src.indexOf('httpServer.listen('), 'connect happens before listen');
 });
 
 test('adminProfile refuses a deactivated admin even with a valid token', async () => {
@@ -103,11 +211,18 @@ test('adminProfile refuses a stale tokenVersion', async () => {
     assert.equal(res.statusCode, 401);
 });
 
-test('every admin login entry point checks isActive', () => {
-    for (const rel of ['src/controllers/admin.controller.js', 'src/controllers/auth.controller.js']) {
-        const src = read(rel);
-        assert.match(src, /isActive === false/, `${rel} must enforce the kill switch`);
-    }
+test('the single admin login entry point checks isActive', () => {
+    assert.match(
+        read('src/controllers/auth.controller.js'),
+        /isActive === false/,
+        'auth.controller adminLogin must enforce the kill switch'
+    );
+    // The duplicate login in admin.controller is gone: it must mint nothing.
+    assert.equal(
+        read('src/controllers/admin.controller.js').includes('jwt.sign('),
+        false,
+        'admin.controller must not mint tokens — login lives only in auth.controller'
+    );
 });
 
 test('the socket handshake refuses a deactivated admin', () => {
@@ -217,8 +332,8 @@ test('a password containing angle brackets is stored unchanged', async () => {
 // ---------- admin / partner tokenVersion ----------
 
 test('admin and partner tokens embed tokenVersion', () => {
+    // admin.controller mints no tokens anymore (single login in auth.controller).
     for (const rel of [
-        'src/controllers/admin.controller.js',
         'src/controllers/auth.controller.js',
         'src/controllers/foodPartner.controller.js'
     ]) {

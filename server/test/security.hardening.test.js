@@ -73,10 +73,12 @@ test('user register is rate-limited (H4)', async () => {
 test('admin login is rate-limited (H3)', async () => {
   const body = JSON.stringify({}); // fails validation fast, no DB access
   let last;
-  // adminRateLimiter allows 120/min; the 121st must be blocked.
-  for (let i = 0; i < 121; i++) {
-    last = await request({ method: 'POST', path: '/api/admin/login', body });
+  // The only admin login door is POST /api/auth/admin/login behind
+  // authRateLimiter (10 per 10 min, shared auth bucket — the register test
+  // above may already have spent part of it).
+  for (let i = 0; i < 11; i++) {
+    last = await request({ method: 'POST', path: '/api/auth/admin/login', body });
     if (last.status === 429) break;
   }
-  assert.equal(last.status, 429, 'admin login should 429 after 120 attempts');
+  assert.equal(last.status, 429, 'admin login should 429 once the auth bucket is spent');
 });

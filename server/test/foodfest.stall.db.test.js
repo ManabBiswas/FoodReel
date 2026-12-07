@@ -54,6 +54,9 @@ const publicCtrl = await import('../src/controllers/foodfest/stall.public.contro
 const organizerCtrl = await import('../src/controllers/foodfest/organizer.controller.js');
 const stallPartnerCtrl = await import('../src/controllers/foodfest/stall.partner.controller.js');
 const { decideApplication } = await import('../src/controllers/foodfest/application.admin.controller.js');
+const paymentService = (await import('../src/services/payment.service.js')).default;
+const { finalizeStallPayment } = await import('../src/services/foodfest.stall.service.js');
+const { sweepOnce } = await import('../src/services/foodfest.sweeper.js');
 const FoodFestEvent = (await import('../src/models/FoodFestEvent.model.js')).default;
 const FoodFestTicket = (await import('../src/models/FoodFestTicket.model.js')).default;
 const FoodFestStallApplication = (await import('../src/models/FoodFestStallApplication.model.js')).default;
@@ -430,6 +433,25 @@ test('accepting one bid books the position and rejects competing bids', needsDb,
     });
     assert.equal(approval.statusCode, 200);
 
+    // A priced winning bid waits for payment with the slot already locked.
+    const winning = await FoodFestStallApplication.findById(first.payload.application._id);
+    assert.equal(winning.status, 'payment_pending');
+    assert.ok(winning.paymentExpiresAt > new Date(), 'payment window is in the future');
+    assert.ok(winning.paymentExpiresAt <= winning.createdAt || winning.paymentExpiresAt.getTime() <= at(60).getTime(), 'window is capped at the event start');
+
+    // The organizer cannot re-price or delete the slot mid-payment-window.
+    const reprice = await call(organizerCtrl.updateMyStallPosition, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), positionId },
+        body: { price: 9000 }
+    });
+    assert.equal(reprice.statusCode, 409);
+    const remove = await call(organizerCtrl.deleteMyStallPosition, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), positionId }
+    });
+    assert.equal(remove.statusCode, 409);
+
     const storedEvent = await FoodFestEvent.findById(eventId);
     assert.equal(storedEvent.stallPositions[0].status, 'booked');
 
@@ -465,4 +487,278 @@ test('oversized display fields are a 400, not a Mongoose ValidationError 500', n
 
     assert.equal(statusCode, 400);
     assert.equal(await FoodFestStallApplication.countDocuments(), 0);
+});
+
+test('a rejected partner can bid again, but a second live application is refused', needsDb, async () => {
+    await FoodFestEvent.findByIdAndUpdate(eventId, {
+        $set: {
+            stallPositions: [
+                { name: 'Gate A', price: 5000 },
+                { name: 'Gate B', price: 3000 }
+            ]
+        }
+    });
+    const event = await FoodFestEvent.findById(eventId);
+    const [gateA, gateB] = event.stallPositions.map((p) => String(p._id));
+
+    const first = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId: gateA, bidAmount: 5000 }
+    });
+    assert.equal(first.statusCode, 201);
+
+    const rejection = await call(organizerCtrl.decideMyStall, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), appId: String(first.payload.application._id) },
+        body: { decision: 'rejected', reason: 'Menu incomplete' }
+    });
+    assert.equal(rejection.statusCode, 200);
+
+    // The event is visible to this partner again (only live applications hide it).
+    const available = await call(stallPartnerCtrl.getAvailableEvents, { foodPartner: { _id: partnerId } });
+    assert.ok(available.payload.events.some((e) => String(e._id) === String(eventId)), 'event reappears after rejection');
+
+    const second = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId: gateB, bidAmount: 3000 }
+    });
+    assert.equal(second.statusCode, 201, 're-bid after rejection is accepted');
+
+    // A second LIVE application for the same event still hits the unique index.
+    const duplicate = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId: gateA, bidAmount: 6000 }
+    });
+    assert.equal(duplicate.statusCode, 400);
+    assert.match(duplicate.payload.message, /already applied/);
+});
+
+test('a sub-rupee bid approves directly without a payment hold', needsDb, async () => {
+    await FoodFestEvent.findByIdAndUpdate(eventId, {
+        $set: { stallPositions: [{ name: 'Community Corner', price: 0 }] }
+    });
+    const event = await FoodFestEvent.findById(eventId);
+    const positionId = String(event.stallPositions[0]._id);
+
+    const applied = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId, bidAmount: 0.5 }
+    });
+    assert.equal(applied.statusCode, 201);
+
+    const approval = await call(organizerCtrl.decideMyStall, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), appId: String(applied.payload.application._id) },
+        body: { decision: 'approved' }
+    });
+    assert.equal(approval.statusCode, 200);
+    assert.equal(approval.payload.application.status, 'approved');
+    assert.ok(!approval.payload.application.paymentExpiresAt);
+});
+
+test('approving a paid bid after the event started is a 409 and changes nothing', needsDb, async () => {
+    const started = await makeEvent({
+        name: 'Already Running',
+        status: 'published',
+        startTime: at(-30),
+        endTime: at(120),
+        stallPositions: [{ name: 'Gate A', price: 1000 }]
+    });
+    const positionId = String(started.stallPositions[0]._id);
+
+    const applied = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(started._id) },
+        body: { proposedItems: [], positionId, bidAmount: 1000 }
+    });
+    assert.equal(applied.statusCode, 201);
+
+    const result = await decideApplication({
+        appId: applied.payload.application._id, decision: 'approved', actorId: userId
+    });
+    assert.equal(result.status, 409);
+    assert.match(result.message, /already started/);
+
+    const stored = await FoodFestStallApplication.findById(applied.payload.application._id);
+    assert.equal(stored.status, 'pending');
+    const storedEvent = await FoodFestEvent.findById(started._id);
+    assert.equal(storedEvent.stallPositions[0].status, 'open');
+});
+
+test('stall checkout is idempotent and tags the gateway order foodfest_stall', needsDb, async () => {
+    await FoodFestEvent.findByIdAndUpdate(eventId, {
+        $set: { stallPositions: [{ name: 'Gate A', price: 5000 }] }
+    });
+    const event = await FoodFestEvent.findById(eventId);
+    const applied = await call(stallPartnerCtrl.applyForStall, {
+        foodPartner: { _id: partnerId },
+        params: { eventId: String(eventId) },
+        body: { proposedItems: [], positionId: String(event.stallPositions[0]._id), bidAmount: 5000 }
+    });
+    await call(organizerCtrl.decideMyStall, {
+        user: { _id: userId },
+        params: { eventId: String(eventId), appId: String(applied.payload.application._id) },
+        body: { decision: 'approved' }
+    });
+
+    const seen = [];
+    const original = paymentService.createOrder;
+    paymentService.createOrder = async (amount, currency, receipt, notes) => {
+        seen.push({ amount, currency, receipt, notes });
+        return { success: true, order_id: 'order_stall_checkout', amount: 500000, currency };
+    };
+    try {
+        const first = await call(stallPartnerCtrl.createStallPayment, {
+            foodPartner: { _id: partnerId },
+            params: { stallId: String(applied.payload.application._id) }
+        });
+        assert.equal(first.statusCode, 201);
+        assert.equal(first.payload.razorpayOrderId, 'order_stall_checkout');
+        assert.equal(first.payload.amount, 5000);
+        assert.equal(seen.length, 1);
+        assert.equal(seen[0].notes.kind, 'foodfest_stall');
+        assert.equal(seen[0].receipt, `stall_${applied.payload.application._id}`);
+
+        const second = await call(stallPartnerCtrl.createStallPayment, {
+            foodPartner: { _id: partnerId },
+            params: { stallId: String(applied.payload.application._id) }
+        });
+        assert.equal(second.statusCode, 200);
+        assert.equal(second.payload.razorpayOrderId, 'order_stall_checkout');
+        assert.equal(seen.length, 1, 'retry reuses the stored gateway order');
+
+        // Another partner cannot pay for this application.
+        const stranger = await makePartner();
+        const denied = await call(stallPartnerCtrl.createStallPayment, {
+            foodPartner: { _id: stranger._id },
+            params: { stallId: String(applied.payload.application._id) }
+        });
+        assert.equal(denied.statusCode, 404);
+    } finally {
+        delete paymentService.createOrder;
+        assert.equal(paymentService.createOrder, original);
+    }
+});
+
+test('finalising a stall payment approves once; a late capture refunds and reopens the slot', needsDb, async () => {
+    await FoodFestEvent.findByIdAndUpdate(eventId, {
+        $set: { stallPositions: [{ name: 'Gate A', price: 5000 }, { name: 'Gate B', price: 4000 }] }
+    });
+    const event = await FoodFestEvent.findById(eventId);
+    const mkPaidBid = async (position, partner) => {
+        const applied = await call(stallPartnerCtrl.applyForStall, {
+            foodPartner: { _id: partner._id },
+            params: { eventId: String(eventId) },
+            body: { proposedItems: [], positionId: String(position._id), bidAmount: position.price }
+        });
+        assert.equal(applied.statusCode, 201);
+        const decided = await call(organizerCtrl.decideMyStall, {
+            user: { _id: userId },
+            params: { eventId: String(eventId), appId: String(applied.payload.application._id) },
+            body: { decision: 'approved' }
+        });
+        assert.equal(decided.payload.application.status, 'payment_pending');
+        return applied.payload.application._id;
+    };
+
+    const refundCalls = [];
+    paymentService.listRefunds = async () => ({ items: [] });
+    paymentService.refundPayment = async (paymentId, amount, notes) => {
+        refundCalls.push({ paymentId, amount, notes });
+        return { refund: { id: 'rfnd_stall_late' } };
+    };
+
+    try {
+        // On-time payment finalises.
+        const onTimeId = await mkPaidBid(event.stallPositions[0], { _id: partnerId });
+        await FoodFestStallApplication.updateOne({ _id: onTimeId }, {
+            $set: { 'paymentDetails.razorpayOrderId': 'order_stall_on_time', 'paymentDetails.razorpayAmount': 500000 }
+        });
+        const paid = await finalizeStallPayment('order_stall_on_time', 'pay_on_time', 'sig_on_time');
+        assert.equal(paid.success, true);
+        assert.equal(paid.application.status, 'approved');
+        assert.equal(paid.application.paymentDetails.razorpayPaymentId, 'pay_on_time');
+
+        const replay = await finalizeStallPayment('order_stall_on_time', 'pay_on_time', 'sig_on_time');
+        assert.equal(replay.success, true);
+        assert.equal(replay.alreadyFinalised, true);
+
+        // Late payment: window backdated, position already booked by the bid.
+        const secondPartner = await makePartner();
+        const lateId = await mkPaidBid(event.stallPositions[1], secondPartner);
+        await FoodFestStallApplication.updateOne({ _id: lateId }, {
+            $set: {
+                'paymentDetails.razorpayOrderId': 'order_stall_late',
+                'paymentDetails.razorpayAmount': 400000,
+                paymentExpiresAt: new Date(Date.now() - 1000)
+            }
+        });
+
+        const late = await finalizeStallPayment('order_stall_late', 'pay_late', null);
+        assert.equal(late.success, false);
+        assert.equal(late.code, 'STALL_PAYMENT_EXPIRED');
+        assert.equal(late.refunded, true);
+        assert.equal(refundCalls.length, 1);
+        assert.equal(refundCalls[0].amount, 4000);
+        assert.equal(refundCalls[0].notes.kind, 'foodfest_stall');
+
+        const lateStored = await FoodFestStallApplication.findById(lateId);
+        assert.equal(lateStored.status, 'expired');
+        assert.equal(lateStored.refundId, 'rfnd_stall_late');
+        assert.ok(lateStored.refundedAt);
+
+        const storedEvent = await FoodFestEvent.findById(eventId);
+        assert.equal(storedEvent.stallPositions[0].status, 'booked', 'paid slot stays booked');
+        assert.equal(storedEvent.stallPositions[1].status, 'open', 'expired slot reopens');
+
+        // A duplicate delivery sees the recorded refund and does not refund again.
+        const lateReplay = await finalizeStallPayment('order_stall_late', 'pay_late', null);
+        assert.equal(lateReplay.refunded, true);
+        assert.equal(refundCalls.length, 1);
+    } finally {
+        delete paymentService.listRefunds;
+        delete paymentService.refundPayment;
+    }
+});
+
+test('the sweeper expires aged payment holds and reopens their slots only', needsDb, async () => {
+    await FoodFestEvent.findByIdAndUpdate(eventId, {
+        $set: { stallPositions: [{ name: 'Gate A', price: 5000 }, { name: 'Gate B', price: 4000 }] }
+    });
+    const event = await FoodFestEvent.findById(eventId);
+
+    const mkPending = async (position, partner) => {
+        const applied = await call(stallPartnerCtrl.applyForStall, {
+            foodPartner: { _id: partner._id },
+            params: { eventId: String(eventId) },
+            body: { proposedItems: [], positionId: String(position._id), bidAmount: position.price }
+        });
+        const decided = await call(organizerCtrl.decideMyStall, {
+            user: { _id: userId },
+            params: { eventId: String(eventId), appId: String(applied.payload.application._id) },
+            body: { decision: 'approved' }
+        });
+        assert.equal(decided.payload.application.status, 'payment_pending');
+        return applied.payload.application._id;
+    };
+
+    const agedId = await mkPending(event.stallPositions[0], { _id: partnerId });
+    const freshPartner = await makePartner();
+    const freshId = await mkPending(event.stallPositions[1], freshPartner);
+    await FoodFestStallApplication.updateOne({ _id: agedId }, {
+        $set: { paymentExpiresAt: new Date(Date.now() - 60 * 1000) }
+    });
+
+    const result = await sweepOnce();
+    assert.equal(result.stalls, 1);
+
+    assert.equal((await FoodFestStallApplication.findById(agedId)).status, 'expired');
+    assert.equal((await FoodFestStallApplication.findById(freshId)).status, 'payment_pending');
+    const storedEvent = await FoodFestEvent.findById(eventId);
+    assert.equal(storedEvent.stallPositions[0].status, 'open');
+    assert.equal(storedEvent.stallPositions[1].status, 'booked');
 });

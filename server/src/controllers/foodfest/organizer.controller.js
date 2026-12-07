@@ -816,12 +816,12 @@ export const updateMyStallPosition = async (req, res) => {
         const activeBids = await FoodFestStallApplication.exists({
             eventId: access.event._id,
             positionId: position._id,
-            status: { $in: ['pending', 'approved'] }
+            status: { $in: ['pending', 'payment_pending', 'approved'] }
         });
         if (activeBids) {
             return res.status(409).json({
                 success: false,
-                message: "This stall position has pending or approved bids and cannot be changed"
+                message: "This stall position has active bids and cannot be changed"
             });
         }
 
@@ -853,12 +853,12 @@ export const deleteMyStallPosition = async (req, res) => {
         const activeBids = await FoodFestStallApplication.exists({
             eventId: access.event._id,
             positionId: position._id,
-            status: { $in: ['pending', 'approved'] }
+            status: { $in: ['pending', 'payment_pending', 'approved'] }
         });
         if (activeBids) {
             return res.status(409).json({
                 success: false,
-                message: "This stall position has pending or approved bids and cannot be deleted"
+                message: "This stall position has active bids and cannot be deleted"
             });
         }
 

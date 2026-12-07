@@ -1,6 +1,7 @@
 import express from 'express';
 import userController from '../controllers/user.controller.js';
 import isLoggedin from '../middlewares/isLoggedin.js';
+import { authRateLimiter } from '../middlewares/rateLimiter.js';
 import { sanitizeMultipart } from '../middlewares/sanitization.js';
 import { uploadProfile, verifyFileSignature, ALLOWED_MIME_TYPES } from '../middlewares/fileUpload.js';
 
@@ -30,6 +31,6 @@ router.delete('/address/:addressId', isLoggedin, userController.deleteAddress);
 router.patch('/address/:addressId/default', isLoggedin, userController.setDefaultAddress);
 
 // Password validation (for sensitive operations)
-router.post('/validate-password', isLoggedin, userController.validatePassword);
+router.post('/validate-password', isLoggedin, authRateLimiter, userController.validatePassword);
 
 export default router;

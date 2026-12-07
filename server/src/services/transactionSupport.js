@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 let transactionsSupported = null;
 
-// Returns true if the database supports transactionsSupported for MongoDB 
+// Returns true if the database supports transactions for MongoDB
 export const supportsTransactions = async () => {
     if (transactionsSupported !== null) return transactionsSupported;
     try {
@@ -10,7 +10,10 @@ export const supportsTransactions = async () => {
         const hello = await mongoose.connection.db.admin().command({ hello: 1 });
         transactionsSupported = Boolean(hello.setName);
     } catch {
-        transactionsSupported = false;
+        // Do NOT cache the failure: a probe that runs before the DB connection
+        // is ready (cold start) would otherwise disable transactions for the
+        // whole process lifetime. Report false for this call, retry next time.
+        return false;
     }
     return transactionsSupported;
 };

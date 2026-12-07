@@ -14,6 +14,13 @@ async function isUserOrPartner(req, res, next) {
     }
     try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        // Reset tokens are not sessions (see isLoggedin).
+        if (decoded.purpose === 'reset') {
+            return res.status(401).json({
+                isAuthenticated: false,
+                message: "Unauthorized"
+            });
+        }
 
         const user = await userModel.findById(decoded.id);
         if (user) {

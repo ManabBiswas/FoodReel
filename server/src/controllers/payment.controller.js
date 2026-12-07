@@ -5,6 +5,7 @@ import orderModel from '../models/order.model.js';
 import mongoose from 'mongoose';
 import emailService from '../services/email.service.js';
 import { finalizeTicketPayment } from '../services/foodfest.ticket.service.js';
+import { finalizeStallPayment } from '../services/foodfest.stall.service.js';
 import { verifyOrderBinding, verifyPaymentBinding, toPaise } from '../services/payment.verification.js';
 import { initiateClaimedRefund } from '../services/refund.service.js';
 import { decideWebhookAction, resolveOrderKey, pickWebhookEntity, ACTION } from '../services/webhook.handler.js';
@@ -580,6 +581,59 @@ export const razorpayWebhook = async (req, res) => {
         return res.status(200).json({
             success: true,
             handled: 'foodfest_ticket',
+            finalized: Boolean(result?.success),
+            refunded: Boolean(result?.refunded)
+        });
+    }
+
+    const entityForStalls = payload?.payment?.entity ?? null;
+    if (
+        event === 'payment.captured' &&
+        entityForStalls?.notes?.kind === 'foodfest_stall'
+    ) {
+        const result = await finalizeStallPayment(
+            entityForStalls.order_id,
+            entityForStalls.id,
+            null // webhook already authenticated the event; no signature to re-check
+        );
+
+        const settled = Boolean(result?.success || result?.alreadyFinalised);
+        const retryable = Boolean(result?.retryable);
+
+        await recordWebhookOutcome(
+            eventId,
+            {
+                action: settled ? ACTION.APPLY : ACTION.REJECT,
+                reason: result?.code || (result?.alreadyFinalised ? 'already_finalised' : 'foodfest_stall')
+            },
+            retryable
+        );
+
+        if (retryable) {
+            console.error(
+                `[req:${req.id}] FoodFest stall refund pending:`,
+                result?.code || 'unknown'
+            );
+            return res.status(503).json({
+                success: false,
+                handled: 'foodfest_stall',
+                finalized: false,
+                refunded: false,
+                retryable: true
+            });
+        }
+
+        if (!settled) {
+            console.error(
+                `[req:${req.id}] FoodFest stall not finalized:`,
+                result?.code || 'unknown',
+                result?.refunded ? `(auto-refund ${result.refundId})` : '(no refund recorded)'
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            handled: 'foodfest_stall',
             finalized: Boolean(result?.success),
             refunded: Boolean(result?.refunded)
         });

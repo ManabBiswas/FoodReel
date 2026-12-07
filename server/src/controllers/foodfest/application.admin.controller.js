@@ -2,6 +2,7 @@ import FoodFestStallApplication from "../../models/FoodFestStallApplication.mode
 import FoodFestEvent from "../../models/FoodFestEvent.model.js";
 import { serverFail } from "../../utils/apiError.js";
 import emailService from "../../services/email.service.js";
+import { stallPaymentExpiry, STALL_PAYMENT_HOLD_MS } from "../../services/foodfest.stall.service.js";
 
 /**
  * Shared approve/reject used by the admin and organizer endpoints.
@@ -9,6 +10,11 @@ import emailService from "../../services/email.service.js";
  * Approving a bid on a priced stall position claims that slot atomically, so
  * two reviewers cannot both accept competing bids. Every other pending bid for
  * the same slot is rejected with a reason.
+ *
+ * A winning bid of ₹1 or more (Razorpay's minimum order is 100 paise) does not
+ * become `approved` yet: it lands in `payment_pending` with the slot locked
+ * for a 24h pay window (capped at the event start). Free bids and legacy
+ * free-text applications skip payment and approve directly.
  */
 export const decideApplication = async ({ appId, decision, actorId, reason }) => {
     if (!['approved', 'rejected'].includes(decision)) {
@@ -23,6 +29,26 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
     if (application.status !== 'pending') {
         return { status: 409, message: "This application has already been reviewed" };
     }
+
+    // A payable winning bid waits in payment_pending instead of approving outright. 
+    const requiresPayment = decision === 'approved'
+        && Boolean(application.positionId)
+        && Number(application.bidAmount || 0) >= 1;
+    let paymentExpiresAt = null;
+    if (requiresPayment) {
+        const now = new Date();
+        const event = await FoodFestEvent.findById(application.eventId).select('startTime').lean();
+        const startTime = event?.startTime ? new Date(event.startTime) : null;
+        if (startTime && startTime <= now) {
+            return { status: 409, message: "Event has already started" };
+        }
+        paymentExpiresAt = startTime
+            ? stallPaymentExpiry(startTime, now)
+            : new Date(now.getTime() + STALL_PAYMENT_HOLD_MS);
+    }
+    const targetStatus = decision === 'rejected'
+        ? 'rejected'
+        : (requiresPayment ? 'payment_pending' : 'approved');
 
     // Claim the priced slot before touching the application. If the slot was
     // booked by a competing approval, the bid cannot be accepted.
@@ -48,9 +74,10 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
         { _id: appId, status: 'pending' },
         {
             $set: {
-                status: decision,
+                status: targetStatus,
                 reviewedAt: new Date(),
                 reviewedBy: actorId,
+                ...(paymentExpiresAt ? { paymentExpiresAt } : {}),
                 ...(decision === 'rejected' ? { rejectionReason: reason } : {})
             }
         },
@@ -69,7 +96,9 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
         return { status: 409, message: "This application has already been reviewed" };
     }
 
-    // The slot is filled; close the other bids for it
+    // The slot is filled (approved, or locked while the winner pays); close
+    // the other bids for it. They can re-bid another slot right away — the
+    // partial unique index only counts live applications.
     if (decision === 'approved' && application.positionId) {
         await FoodFestStallApplication.updateMany(
             {
@@ -90,7 +119,13 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
     }
 
     try {
-        if (decision === 'approved') {
+        if (decision === 'approved' && targetStatus === 'payment_pending') {
+            await emailService.sendEmail(
+                updated.foodPartner.email,
+                "Your FoodFest Stall Bid Was Accepted — Payment Pending",
+                `Congratulations ${updated.foodPartner.companyName}, your bid of ₹${application.bidAmount} for the stall position "${application.position}" was accepted. Please pay the stall fee by ${paymentExpiresAt.toISOString()} to confirm your stall; if the window passes unpaid, the position is released.`
+            );
+        } else if (decision === 'approved') {
             await emailService.sendEmail(
                 updated.foodPartner.email,
                 "Your FoodFest Stall Application was Approved!",
@@ -109,7 +144,11 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
 
     return {
         status: 200,
-        message: decision === 'approved' ? "Application approved successfully" : "Application rejected successfully",
+        message: decision === 'rejected'
+            ? "Application rejected successfully"
+            : (targetStatus === 'payment_pending'
+                ? "Application approved, awaiting stall payment"
+                : "Application approved successfully"),
         application: updated
     };
 };

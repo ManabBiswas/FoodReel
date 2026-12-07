@@ -50,9 +50,7 @@ const ticketIdParams = validateParams({
 });
 
 // ============ AUTH ROUTES ============
-// POST /api/admin/login - Admin login (rate-limited: unauthenticated endpoint to stop brute force)
-router.post('/login', adminRateLimiter, adminController.login);
-
+// Admin login lives ONLY at POST /api/auth/admin/login 
 // POST /api/admin/logout - Admin logout
 router.post('/logout', isAdmin, adminController.logout);
 

@@ -115,6 +115,17 @@ async function login(req,res){
 }
 
 async function logout(req, res) {
+    try {
+        const token = req.cookies?.partnerToken;
+        if (token) {
+            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            if (decoded?.id && decoded.purpose !== 'reset') {
+                await foodPartnerModel.updateOne({ _id: decoded.id }, { $inc: { tokenVersion: 1 } });
+            }
+        }
+    } catch {
+        // Token already invalid/expired: nothing left to revoke.
+    }
     res.clearCookie('partnerToken', authCookieOptions(0));
     res.status(200).json({message: "food partner logout successfully"})
 }

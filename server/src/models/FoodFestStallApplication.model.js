@@ -24,10 +24,25 @@ const foodFestStallApplicationSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['pending', 'approved', 'rejected'],
+        enum: ['pending', 'payment_pending', 'approved', 'rejected', 'expired'],
         default: 'pending',
         required: true
     },
+    // Set only while a priced bid sits in payment_pending: the 24h pay window
+    // (capped at the event start). Cleared once the application leaves it.
+    paymentExpiresAt: Date,
+    paymentDetails: {
+        razorpayOrderId: String,
+        razorpayPaymentId: String,
+        razorpayAmount: Number, // paise, as returned by the gateway at order creation
+        razorpaySignature: String,
+        paidAt: Date
+    },
+    // Late-capture refund audit (payment confirmed after paymentExpiresAt).
+    // Status stays 'expired' after a successful refund; refundId is the proof.
+    refundClaimedAt: Date,
+    refundId: { type: String },
+    refundedAt: Date,
     appliedAt: {
         type: Date,
         default: Date.now
@@ -82,8 +97,15 @@ const foodFestStallApplicationSchema = new mongoose.Schema({
     timestamps: true
 });
 
-// Ensure one application per partner per event
-foodFestStallApplicationSchema.index({ eventId: 1, foodPartner: 1 }, { unique: true });
+// One LIVE application per partner per event. Rejected/expired applications
+// stay as history and no longer block the partner from bidding again.
+foodFestStallApplicationSchema.index(
+    { eventId: 1, foodPartner: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { status: { $in: ['pending', 'payment_pending', 'approved'] } }
+    }
+);
 foodFestStallApplicationSchema.index({ eventId: 1, status: 1 });
 
 export default mongoose.model('FoodFestStallApplication', foodFestStallApplicationSchema);

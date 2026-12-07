@@ -1,9 +1,11 @@
 import FoodFestTicket from "../models/FoodFestTicket.model.js";
 import FoodFestEvent from "../models/FoodFestEvent.model.js";
+import FoodFestStallApplication from "../models/FoodFestStallApplication.model.js";
 import mongoose from "mongoose";
 import { supportsTransactions } from "./transactionSupport.js";
 import { expireTicketAndReleaseSeat, releaseReservedSeat } from "./foodfest.seat.service.js";
 import { refundUnfinalisedTicket } from "./foodfest.ticket.service.js";
+import { expireStallPaymentHold } from "./foodfest.stall.service.js";
 
 const REFUND_BATCH_SIZE = 20;
 const CANCELLED_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -79,7 +81,32 @@ const expirePendingTickets = async () => {
     const repaired = await repairPendingSeatReleases(useTransaction);
     const queued = await queueMissedCancelledTickets();
     const refunds = await drainCancelledEventRefunds();
-    return { expired, repaired, queued, refunds };
+    const stalls = await expireStallPaymentHolds();
+    return { expired, repaired, queued, refunds, stalls };
+};
+
+/**
+ * Stall bids that won their slot but never paid inside the 24h window:
+ * expire the application and reopen the position for a new bid. The claim
+ * inside expireStallPaymentHold is conditional, so a payment finalising in
+ * the same instant wins exactly once and the slot stays booked.
+ */
+const expireStallPaymentHolds = async () => {
+    const stale = await FoodFestStallApplication.find({
+        status: 'payment_pending',
+        paymentExpiresAt: { $lt: new Date() }
+    }).select('_id eventId positionId').limit(100);
+
+    let expired = 0;
+    for (const application of stale) {
+        try {
+            if (await expireStallPaymentHold(application)) expired++;
+        } catch (err) {
+            console.error(`Failed to expire stall payment hold ${application._id}:`, err.message);
+        }
+    }
+    if (expired) console.log(`Sweeper: expired ${expired} unpaid stall payment hold(s)`);
+    return expired;
 };
 
 /**

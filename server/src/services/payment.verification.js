@@ -149,6 +149,48 @@ export function verifyTicketPaymentBinding({ ticket, razorpayOrderId, gatewayPay
 }
 
 /**
+ * Bind a gateway payment to a FoodFest stall application.
+ * Same checks as verifyTicketPaymentBinding, against the bid amount.
+ */
+export function verifyStallPaymentBinding({ application, razorpayOrderId, gatewayPayment } = {}) {
+    if (!application || typeof application !== 'object') return reject(FAILURE.ORDER_NOT_FOUND);
+    if (!razorpayOrderId || typeof razorpayOrderId !== 'string') return reject(FAILURE.MALFORMED_INPUT);
+
+    const details = application.paymentDetails;
+    if (!details || typeof details !== 'object') return reject(FAILURE.MALFORMED_INPUT);
+
+    // THE BINDING CHECK: this must be the gateway order created for THIS application
+    if (!details.razorpayOrderId || details.razorpayOrderId !== razorpayOrderId) {
+        return reject(FAILURE.ORDER_NOT_PAYMENT_CREATED);
+    }
+
+    if (!gatewayPayment || typeof gatewayPayment !== 'object') {
+        return reject(FAILURE.GATEWAY_PAYMENT_MISSING);
+    }
+    if (gatewayPayment.order_id !== razorpayOrderId) {
+        return reject(FAILURE.PAYMENT_ORDER_MISMATCH);
+    }
+
+    let expected = null;
+    if (Number.isInteger(details.razorpayAmount) && details.razorpayAmount > 0) {
+        expected = details.razorpayAmount;
+    } else if (Number.isFinite(Number(application.bidAmount)) && Number(application.bidAmount) > 0) {
+        expected = toPaise(application.bidAmount);
+    }
+    if (expected === null) return reject(FAILURE.MALFORMED_INPUT);
+
+    if (!Number.isInteger(gatewayPayment.amount) || gatewayPayment.amount !== expected) {
+        return reject(FAILURE.AMOUNT_MISMATCH, { expectedAmount: expected, receivedAmount: gatewayPayment.amount });
+    }
+    if (gatewayPayment.currency && gatewayPayment.currency !== 'INR') {
+        return reject(FAILURE.CURRENCY_MISMATCH);
+    }
+    if (gatewayPayment.status !== 'captured') return reject(FAILURE.NOT_CAPTURED);
+
+    return { ok: true, expectedAmount: expected };
+}
+
+/**
  * Decide whether a gateway payment may be applied to an order.
  *
  * @param {object}  args

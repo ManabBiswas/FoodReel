@@ -62,32 +62,35 @@ const httpServer = createServer(app);
 const io = initSocketIO(httpServer);
 console.log('🔌 Socket.io initialized');
 
-// Start Ticket Expiry Sweeper
+// Connect BEFORE listening
+try {
+    await connectDB();
+} catch (err) {
+    console.error('Failed to connect to database:', err);
+    process.exit(1);
+}
+
+if (process.env.NODE_ENV === 'production') {
+    try {
+        const summary = await syncIndexes({
+            apply: true,
+            log: (line) => console.log(`[indexes]${line}`),
+        });
+        console.log(
+            `[indexes] ${summary.ok} ok, ${summary.created} created, ` +
+            `${summary.rebuilt} rebuilt${summary.failed ? `, ${summary.failed} FAILED` : ''}`
+        );
+    } catch (err) {
+        console.error('[indexes] sync failed (continuing):', err.message);
+    }
+}
+
+// Start Ticket Expiry Sweeper (now that the DB is reachable)
 startTicketSweeper();
 console.log('🧹 Ticket expiry sweeper started');
 
 httpServer.listen(port, () => {
     console.log(`\n🚀 FoodReel Server running on port ${port}`);
-    // Connect to database with error handling
-    connectDB().then(async () => {
-        if (process.env.NODE_ENV === 'production') {
-            try {
-                const summary = await syncIndexes({
-                    apply: true,
-                    log: (line) => console.log(`[indexes]${line}`),
-                });
-                console.log(
-                    `[indexes] ${summary.ok} ok, ${summary.created} created, ` +
-                    `${summary.rebuilt} rebuilt${summary.failed ? `, ${summary.failed} FAILED` : ''}`
-                );
-            } catch (err) {
-                console.error('[indexes] sync failed (continuing):', err.message);
-            }
-        }
-    }).catch(err => {
-        console.error('Failed to connect to database:', err);
-        process.exit(1);
-    });
 }).on('error', (err) => {
     console.error('Failed to start server:', err);
     process.exit(1);

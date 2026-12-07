@@ -29,8 +29,8 @@ router.post('/user/register', authRateLimiter, upload.single('profileImage'),
 })
 router.get('/user/profile', isLoggedin, authController.getProfile);
 router.put('/user/profile', isLoggedin, upload.single('profileImage'), sanitizeMultipart, verifyFileSignature(ALLOWED_MIME_TYPES.PROFILE), authController.updateProfile);
-router.put('/user/change-password', isLoggedin, authController.changePassword);
-router.delete('/user/account', isLoggedin, authController.deleteAccount);
+router.put('/user/change-password', isLoggedin, authRateLimiter, authController.changePassword);
+router.delete('/user/account', isLoggedin, authRateLimiter, authController.deleteAccount);
 
 router.post('/user/logout', authController.logout);
 

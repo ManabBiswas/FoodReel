@@ -8,10 +8,8 @@ import advertisementModel from "../models/advertisement.model.js";
 import eventProposalModel from "../models/EventProposal.model.js";
 import contactMessageModel from "../models/contactMessage.model.js";
 import bcrypt from "bcrypt";
-import jwt from "jsonwebtoken";
 import emailService from "../services/email.service.js";
 import { authCookieOptions } from "../utils/cookies.js";
-import { timingSafeStringEqual } from "../utils/secureCompare.js";
 import { createCache } from "../utils/cache.js";
 import { updateFoodPartnerRatings } from "./review.controller.js";
 import couponService from "../services/coupon.service.js";
@@ -24,59 +22,15 @@ import { initiateClaimedRefund } from "../services/refund.service.js";
 // Without this, input like "(a+)+$" throws SyntaxError or (worse) backtracks
 // catastrophically (ReDoS) while building the admin list query.
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-async function login(req, res) {
-    try {
-        const { email, code } = req.body;
-
-        // Validate input
-        if (!email || !code) {
-            return res.status(400).json({
-                error: "Email and code are required"
-            });
-        }
-
-        const admin = await adminModel.findOne({ email });
-        if (!admin) {
-            return res.status(400).json({
-                error: "Invalid email or code"
-            });
-        }
-
-        // Compare code in constant time (a plain !== leaks comparison timing)
-        if (!timingSafeStringEqual(admin.code, code)) {
-            return res.status(400).json({
-                error: "Invalid email or code"
-            });
-        }
-
-        // Kill switch: a deactivated admin must not be able to mint a fresh
-        // token through this route.
-        if (admin.isActive === false) {
-            return res.status(400).json({
-                error: "Invalid email or code"
-            });
-        }
-
-        const token = jwt.sign({ id: admin._id, email: admin.email, tv: admin.tokenVersion ?? 0 }, process.env.JWT_SECRET, { expiresIn: "7d" });
-        res.cookie('adminToken', token, authCookieOptions());
-        res.status(200).json({ 
-            message: "Login successful",
-            admin: {
-                id: admin._id,
-                email: admin.email,
-                name: [admin.firstName, admin.lastName].filter(Boolean).join(' ')
-            }
-        });
-    } catch (error) {
-        console.error('Admin login error:', error);
-        res.status(500).json({
-            error: "Internal server error"
-        });
-    }
-}
 
 async function logout(req, res) {
     try {
+        // Revoke the token server-side, not just the cookie.
+        try {
+            await adminModel.updateOne({ _id: req.admin._id }, { $inc: { tokenVersion: 1 } });
+        } catch {
+            // Revocation is best-effort; clearing the cookie still proceeds.
+        }
         res.clearCookie('adminToken', authCookieOptions(0));
         res.status(200).json({ message: "Logout successful" });
     } catch (error) {
@@ -394,6 +348,10 @@ async function toggleUserBlock(req, res) {
         }
         
         user.isBlocked = !user.isBlocked;
+        // Bump tokenVersion both ways: blocking already kills live sessions
+        // via isBlocked, but without this an unblock would resurrect every
+        // token minted before the block.
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1;
         await user.save();
         invalidateDashboardCaches();
         
@@ -1368,8 +1326,8 @@ async function updateSupportTicket(req, res) {
 }
 
 export default {
-    // Auth
-    login,
+    // Auth 
+    // login lives only in auth.controller
     logout,
     verifyAdmin,
     getAdminProfile,
