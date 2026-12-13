@@ -24,7 +24,7 @@ const foodFestStallApplicationSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['pending', 'payment_pending', 'approved', 'rejected', 'expired'],
+        enum: ['pending', 'payment_pending', 'approved', 'rejected', 'expired', 'refund_pending', 'refunded'],
         default: 'pending',
         required: true
     },
@@ -43,6 +43,9 @@ const foodFestStallApplicationSchema = new mongoose.Schema({
     refundClaimedAt: Date,
     refundId: { type: String },
     refundedAt: Date,
+    duplicateRefundPaymentId: { type: String },
+    duplicateRefundId: { type: String },
+    duplicateRefundedAt: Date,
     appliedAt: {
         type: Date,
         default: Date.now
@@ -107,5 +110,10 @@ foodFestStallApplicationSchema.index(
     }
 );
 foodFestStallApplicationSchema.index({ eventId: 1, status: 1 });
+foodFestStallApplicationSchema.index(
+    { 'paymentDetails.razorpayOrderId': 1 },
+    { unique: true, sparse: true }
+);
+foodFestStallApplicationSchema.index({ status: 1, paymentExpiresAt: 1 });
 
 export default mongoose.model('FoodFestStallApplication', foodFestStallApplicationSchema);

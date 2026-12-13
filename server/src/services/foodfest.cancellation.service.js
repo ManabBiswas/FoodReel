@@ -1,5 +1,6 @@
 import FoodFestEvent from "../models/FoodFestEvent.model.js";
 import FoodFestTicket from "../models/FoodFestTicket.model.js";
+import FoodFestStallApplication from "../models/FoodFestStallApplication.model.js";
 
 /**
  * Cancel an event and queue its paid, unused tickets for refund.
@@ -34,7 +35,7 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
         };
     }
 
-    const [paid, unpaid] = await Promise.all([
+    const [paid, unpaid, paidStalls, expiredStalls] = await Promise.all([
         FoodFestTicket.updateMany(
             { eventId: event._id, status: 'valid' },
             { $set: { status: 'refund_pending', cancelledAt: new Date() } }
@@ -43,6 +44,19 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
         FoodFestTicket.updateMany(
             { eventId: event._id, status: 'pending_payment' },
             { $set: { status: 'cancelled', cancelledAt: new Date() } }
+        ),
+        // Paid approved stalls are owed their fee back
+        FoodFestStallApplication.updateMany(
+            {
+                eventId: event._id,
+                status: 'approved',
+                'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null }
+            },
+            { $set: { status: 'refund_pending' } }
+        ),
+        FoodFestStallApplication.updateMany(
+            { eventId: event._id, status: 'payment_pending' },
+            { $set: { status: 'expired' } }
         )
     ]);
 
@@ -53,6 +67,28 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
         ok: true,
         event,
         refunding: paid.modifiedCount,
-        cancelledPending: unpaid.modifiedCount
+        cancelledPending: unpaid.modifiedCount,
+        refundingStalls: paidStalls.modifiedCount,
+        expiredStalls: expiredStalls.modifiedCount
     };
+};
+
+/**
+ * When an event completes, its unpaid holds die with it: pending tickets are
+ * cancelled (a late capture auto-refunds through the finaliser instead of
+ * becoming a valid-but-unusable ticket) and stall payment holds expire.
+ * Paid stalls on a completed event are NOT refunded — the stall was delivered.
+ */
+export const expireEventPaymentHolds = async (eventId) => {
+    const [tickets, stalls] = await Promise.all([
+        FoodFestTicket.updateMany(
+            { eventId, status: 'pending_payment' },
+            { $set: { status: 'cancelled', cancelledAt: new Date() } }
+        ),
+        FoodFestStallApplication.updateMany(
+            { eventId, status: 'payment_pending' },
+            { $set: { status: 'expired' } }
+        )
+    ]);
+    return { cancelledTickets: tickets.modifiedCount, expiredStalls: stalls.modifiedCount };
 };

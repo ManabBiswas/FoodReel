@@ -5,6 +5,8 @@ import FoodFestEvent from "../models/FoodFestEvent.model.js";
 import qrService from "../services/foodfest.qr.service.js";
 import emailService from "../services/email.service.js";
 import paymentService from "./payment.service.js";
+import { toPaise } from "./payment.verification.js";
+import { expireTicketAndReleaseSeat } from "./foodfest.seat.service.js";
 import { supportsTransactions } from "./transactionSupport.js";
 import { emitTicketSold } from "./foodfest.socket.service.js";
 
@@ -23,12 +25,14 @@ import { emitTicketSold } from "./foodfest.socket.service.js";
  *     conditional update that only matches while the ticket is still
  *     pending_payment, so exactly one caller can proceed.
  */
-export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signature, session = null) => {
+export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signature, session = null, expectedCapture = null) => {
     const ownsTransaction = !session;
 
     // The QR upload is a network call. Prepare it before the transaction so a
     // slow ImageKit can never hold the ticket/inventory transaction open. The
     // claim below is still authoritative; if it loses, the image is unused.
+    // Binding/dead-event checks run BEFORE the QR upload: a capture that
+    // will be refunded should not generate (or wait on) a QR image at all.
     let qr = null;
     const pending = await FoodFestTicket.findOne({
         "paymentDetails.razorpayOrderId": razorpayOrderId,
@@ -36,6 +40,48 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
     }).lean();
     if (pending) {
         const event = await FoodFestEvent.findById(pending.eventId).lean();
+        const deadEvent = Boolean(event && (event.status === 'cancelled' || event.status === 'completed'));
+
+        // Webhook amount/currency binding (the verify endpoint already binds
+        // via a gateway fetch, so expectedCapture is only sent from webhooks).
+        let amountMismatch = false;
+        if (expectedCapture && Number.isInteger(expectedCapture.amount)) {
+            const expectedPaise = Number.isInteger(pending.paymentDetails?.razorpayAmount) && pending.paymentDetails.razorpayAmount > 0
+                ? pending.paymentDetails.razorpayAmount
+                : toPaise(pending.priceAtPurchase);
+            const currencyBad = Boolean(expectedCapture.currency) && expectedCapture.currency !== (pending.currency || 'INR');
+            amountMismatch = expectedCapture.amount !== expectedPaise || currencyBad;
+        }
+
+        if (deadEvent || amountMismatch) {
+            // Expire + release the reserved seat first (the sweeper's path),
+            // so a refunded capture cannot leak the hold.
+            await expireTicketAndReleaseSeat(pending._id);
+            const expiredTicket = await FoodFestTicket.findById(pending._id).lean();
+            const refund = await refundUnfinalisedTicket(
+                expiredTicket, paymentId,
+                amountMismatch
+                    ? 'Ticket payment amount does not match the ticket price'
+                    : 'Event is no longer available',
+                amountMismatch ? expectedCapture.amount / 100 : null
+            );
+            const subject = amountMismatch
+                ? 'The ticket payment amount did not match the ticket price'
+                : 'This event is no longer available';
+            return {
+                success: false,
+                code: amountMismatch ? "AMOUNT_MISMATCH" : "TICKET_EXPIRED",
+                refunded: !!refund.refunded,
+                refundId: refund.refundId,
+                retryable: !refund.refunded,
+                message: refund.refunded
+                    ? `${subject}. A refund was initiated automatically.`
+                    : refund.inFlight
+                        ? `${subject}. A refund is already being processed.`
+                        : `${subject} and the automatic refund could not be started. Please contact support.`
+            };
+        }
+
         if (event) {
             const qrToken = qrService.generateQRToken(pending._id, event._id, event.endTime);
             qr = { qrToken, qrImageUrl: await qrService.createQRImage(qrToken) };
@@ -82,12 +128,45 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
             if (ownsTxn) await tx.abortTransaction();
 
             // Already finalised by another delivery (verify endpoint / webhook)
-            // or already admitted at the gate. Idempotent success.
+            // or already admitted at the gate. Idempotent success — except a
+            // DIFFERENT payment id, which is a second capture on this gateway
+            // order: refund that extra money, keep the ticket as it stands.
             if (existing.status === "valid" || existing.status === "used") {
+                const settledId = existing.paymentDetails?.razorpayPaymentId;
+                if (paymentId && settledId && paymentId !== settledId) {
+                    const dup = await refundDuplicateTicketCapture(
+                        existing, paymentId,
+                        Number.isInteger(expectedCapture?.amount) ? expectedCapture.amount : null
+                    );
+                    return {
+                        success: true,
+                        alreadyFinalised: true,
+                        ticket: existing,
+                        duplicateRefunded: !!dup.refunded,
+                        refunded: !!dup.refunded,
+                        refundId: dup.refundId,
+                        retryable: !!dup.retryable
+                    };
+                }
                 return { success: true, alreadyFinalised: true, ticket: existing };
             }
 
             if (existing.status === "refunded") {
+                const settledId = existing.paymentDetails?.razorpayPaymentId;
+                if (paymentId && settledId && paymentId !== settledId) {
+                    const dup = await refundDuplicateTicketCapture(
+                        existing, paymentId,
+                        Number.isInteger(expectedCapture?.amount) ? expectedCapture.amount : null
+                    );
+                    return {
+                        success: false,
+                        code: "TICKET_REFUNDED",
+                        refunded: true,
+                        refundId: dup.refunded ? dup.refundId : existing.refundId,
+                        retryable: !!dup.retryable,
+                        message: "This ticket was refunded because it expired before the payment was confirmed."
+                    };
+                }
                 return {
                     success: false,
                     code: "TICKET_REFUNDED",
@@ -141,6 +220,12 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
         if (!event) {
             throw new Error("Event not found while finalising ticket payment");
         }
+        // The event completed/was cancelled while this payment was in flight:
+        // abort the claim (the catch refunds below) instead of issuing a
+        // valid ticket nobody can scan.
+        if (event.status === 'cancelled' || event.status === 'completed') {
+            throw Object.assign(new Error('event_closed'), { code: 'EVENT_CLOSED' });
+        }
 
         // The pre-read normally prepared this. Fall back to an in-transaction
         // upload only if it did not, so a valid ticket is never left without a
@@ -164,6 +249,33 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
 
         return { success: true, ticket };
     } catch (error) {
+        if (error.code === 'EVENT_CLOSED') {
+            if (ownsTxn && tx.inTransaction()) {
+                await tx.abortTransaction().catch(() => {});
+            }
+            const existing = await FoodFestTicket.findOne({
+                "paymentDetails.razorpayOrderId": razorpayOrderId
+            }).lean();
+            if (existing) {
+                // Release the held seat like the sweeper would, then refund
+                // against the expired snapshot the claim lock expects.
+                await expireTicketAndReleaseSeat(existing._id);
+                const expiredTicket = await FoodFestTicket.findById(existing._id).lean();
+                const refund = await refundUnfinalisedTicket(expiredTicket, paymentId, 'Event is no longer available');
+                return {
+                    success: false,
+                    code: "TICKET_EXPIRED",
+                    refunded: !!refund.refunded,
+                    refundId: refund.refundId,
+                    retryable: !refund.refunded,
+                    message: refund.refunded
+                        ? "This event is no longer available. A refund was initiated automatically."
+                        : refund.inFlight
+                            ? "This event is no longer available. A refund is already being processed."
+                            : "This event is no longer available and the automatic refund could not be started. Please contact support."
+                };
+            }
+        }
         if (ownsTxn && tx.inTransaction()) {
             await tx.abortTransaction().catch(() => {});
         }
@@ -220,7 +332,8 @@ const recordRefund = async (ticket, refundId) => {
 export const refundUnfinalisedTicket = async (
     ticket,
     paymentId,
-    reason = "Ticket expired before payment confirmation"
+    reason = "Ticket expired before payment confirmation",
+    amountOverride = null
 ) => {
     const staleBefore = new Date(Date.now() - REFUND_CLAIM_TTL_MS);
 
@@ -273,9 +386,9 @@ export const refundUnfinalisedTicket = async (
     }
 
     // Razorpay refunds take the amount in rupees; razorpayAmount is stored in paise.
-    const amount = ticket.paymentDetails?.razorpayAmount
+    const amount = amountOverride ?? (ticket.paymentDetails?.razorpayAmount
         ? ticket.paymentDetails.razorpayAmount / 100
-        : ticket.priceAtPurchase;
+        : ticket.priceAtPurchase);
 
     let result;
     try {
@@ -295,6 +408,77 @@ export const refundUnfinalisedTicket = async (
     }
 
     await recordRefund(ticket, result.refund.id);
+    return { refunded: true, refundId: result.refund.id };
+};
+
+/**
+ * Refund a SECOND capture against an already-valid ticket. The settled
+ * payment and the ticket itself are untouched; only the extra money goes
+ * back. duplicateRefundPaymentId is the one-time claim (mirrors orders).
+ */
+export const refundDuplicateTicketCapture = async (ticket, paymentId, amountPaise = null) => {
+    if (ticket.duplicateRefundedAt) {
+        return { refunded: true, refundId: ticket.duplicateRefundId, already: true };
+    }
+    if (ticket.duplicateRefundPaymentId && ticket.duplicateRefundPaymentId !== paymentId) {
+        return { refunded: false, inFlight: true, retryable: true };
+    }
+
+    if (ticket.duplicateRefundPaymentId !== paymentId) {
+        const claimed = await FoodFestTicket.findOneAndUpdate(
+            { _id: ticket._id, duplicateRefundPaymentId: { $exists: false } },
+            { $set: { duplicateRefundPaymentId: paymentId } },
+            { new: true }
+        ).lean();
+        if (!claimed) return { refunded: false, inFlight: true, retryable: true };
+        ticket = claimed;
+    }
+
+    const unclaim = () => FoodFestTicket.updateOne(
+        { _id: ticket._id, duplicateRefundPaymentId: paymentId },
+        { $unset: { duplicateRefundPaymentId: "" } }
+    ).catch(() => {});
+    const record = (refundId) => FoodFestTicket.updateOne(
+        { _id: ticket._id },
+        { $set: { duplicateRefundId: refundId, duplicateRefundedAt: new Date() } }
+    ).catch((e) => console.error(`Ticket ${ticket._id}: duplicate refund ${refundId} could not be recorded:`, e.message));
+
+    let existingRefunds;
+    try {
+        existingRefunds = (await paymentService.listRefunds(paymentId)).items;
+    } catch (error) {
+        await unclaim();
+        return { refunded: false, failed: true, retryable: true, error: error.message };
+    }
+    const liveRefund = existingRefunds.find((refund) => refund?.status !== "failed");
+    if (liveRefund) {
+        if (liveRefund.status === "processed") {
+            await record(liveRefund.id);
+            return { refunded: true, refundId: liveRefund.id, recovered: true };
+        }
+        return { refunded: false, inFlight: true, retryable: true };
+    }
+
+    const amount = Number.isInteger(amountPaise) && amountPaise > 0
+        ? amountPaise / 100
+        : (ticket.paymentDetails?.razorpayAmount
+            ? ticket.paymentDetails.razorpayAmount / 100
+            : ticket.priceAtPurchase);
+
+    let result;
+    try {
+        result = await paymentService.refundPayment(paymentId, amount, {
+            kind: "foodfest_ticket",
+            ticketId: String(ticket._id),
+            reason: "Duplicate payment for already-valid ticket"
+        });
+        if (!result?.refund?.id) throw new Error("gateway returned no refund id");
+    } catch (error) {
+        await unclaim();
+        return { refunded: false, failed: true, retryable: true, error: error.message };
+    }
+
+    await record(result.refund.id);
     return { refunded: true, refundId: result.refund.id };
 };
 

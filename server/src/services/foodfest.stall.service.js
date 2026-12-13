@@ -1,6 +1,7 @@
 import FoodFestStallApplication from "../models/FoodFestStallApplication.model.js";
 import FoodFestEvent from "../models/FoodFestEvent.model.js";
 import paymentService from "./payment.service.js";
+import { toPaise } from "./payment.verification.js";
 
 /**
  * Paid stall bids (Phase 1a).
@@ -51,8 +52,69 @@ export const expireStallPaymentHold = async (application) => {
  * Turn a paid stall bid into an approved application.
  * `signature` is null on the webhook path (the event is already authenticated).
  */
-export const finalizeStallPayment = async (razorpayOrderId, paymentId, signature = null) => {
+export const finalizeStallPayment = async (razorpayOrderId, paymentId, signature = null, expectedCapture = null) => {
     const now = new Date();
+    const capturedAmount = Number.isInteger(expectedCapture?.amount) && expectedCapture.amount > 0
+        ? expectedCapture.amount
+        : null;
+
+    // Pre-reads for the cases the atomic claim below cannot decide itself
+    const before = await FoodFestStallApplication.findOne({
+        'paymentDetails.razorpayOrderId': razorpayOrderId
+    }).lean();
+    if (before) {
+        const expectedPaise = Number.isInteger(before.paymentDetails?.razorpayAmount) && before.paymentDetails.razorpayAmount > 0
+            ? before.paymentDetails.razorpayAmount
+            : toPaise(before.bidAmount);
+        const currencyBad = Boolean(expectedCapture?.currency) && expectedCapture.currency !== 'INR';
+
+        if ((capturedAmount !== null && capturedAmount !== expectedPaise) || currencyBad) {
+            if (before.status === 'payment_pending') {
+                const refund = await refundUnfinalisedStall(
+                    before, paymentId,
+                    'Stall payment amount does not match the accepted bid',
+                    capturedAmount !== null ? capturedAmount / 100 : null
+                );
+                return {
+                    success: false,
+                    code: "AMOUNT_MISMATCH",
+                    refunded: !!refund.refunded,
+                    refundId: refund.refundId,
+                    retryable: !refund.refunded,
+                    message: refund.refunded
+                        ? "The stall payment amount did not match the accepted bid. A refund was initiated automatically."
+                        : refund.inFlight
+                            ? "The stall payment amount did not match the accepted bid. A refund is already being processed."
+                            : "The stall payment amount did not match the accepted bid and the automatic refund could not be started. Please contact support."
+                };
+            }
+            // Approved/refund_pending/refunded: a wrong-amount second capture
+            // is handled by the duplicate-capture branch below.
+        }
+
+        const event = await FoodFestEvent.findById(before.eventId).select('status').lean();
+        if ((event?.status === 'cancelled' || event?.status === 'completed') && before.status === 'payment_pending') {
+            await expireStallPaymentHold(before);
+            before.status = 'expired';
+            const refund = await refundUnfinalisedStall(
+                before, paymentId,
+                'Event is no longer available',
+                capturedAmount !== null ? capturedAmount / 100 : null
+            );
+            return {
+                success: false,
+                code: "STALL_PAYMENT_EXPIRED",
+                refunded: !!refund.refunded,
+                refundId: refund.refundId,
+                retryable: !refund.refunded,
+                message: refund.refunded
+                    ? "This event is no longer available. A refund was initiated automatically."
+                    : refund.inFlight
+                        ? "This event is no longer available. A refund is already being processed."
+                        : "This event is no longer available and the automatic refund could not be started. Please contact support."
+            };
+        }
+    }
 
     const claimed = await FoodFestStallApplication.findOneAndUpdate(
         {
@@ -80,8 +142,23 @@ export const finalizeStallPayment = async (razorpayOrderId, paymentId, signature
         return { success: false, code: "STALL_APPLICATION_NOT_FOUND", message: "Stall application not found for this payment" };
     }
 
-    // Already finalised by the verify endpoint or a duplicate webhook.
-    if (existing.status === 'approved') {
+    // Already settled (approved, queued for cancellation refund, or already
+    // refunded). A DIFFERENT payment id is a second capture on the same
+    // gateway order: refund that extra money, keep the settled state.
+    if (existing.status === 'approved' || existing.status === 'refund_pending' || existing.status === 'refunded') {
+        const settledId = existing.paymentDetails?.razorpayPaymentId;
+        if (paymentId && settledId && paymentId !== settledId) {
+            const dup = await refundDuplicateStallCapture(existing, paymentId, capturedAmount);
+            return {
+                success: true,
+                alreadyFinalised: true,
+                application: existing,
+                duplicateRefunded: !!dup.refunded,
+                refunded: !!dup.refunded,
+                refundId: dup.refundId,
+                retryable: !!dup.retryable
+            };
+        }
         return { success: true, alreadyFinalised: true, application: existing };
     }
 
@@ -97,7 +174,11 @@ export const finalizeStallPayment = async (razorpayOrderId, paymentId, signature
         if (existing.refundedAt) {
             return { success: false, code: "STALL_PAYMENT_EXPIRED", refunded: true, refundId: existing.refundId, message: "This stall payment was refunded because the payment window had expired." };
         }
-        const refund = await refundUnfinalisedStall(existing, paymentId);
+        const refund = await refundUnfinalisedStall(
+            existing, paymentId,
+            undefined,
+            capturedAmount !== null ? capturedAmount / 100 : null
+        );
         return {
             success: false,
             code: "STALL_PAYMENT_EXPIRED",
@@ -129,7 +210,13 @@ const recordStallRefund = async (application, refundId) => {
         await FoodFestStallApplication.updateOne(
             { _id: application._id, status: application.status },
             {
-                $set: { refundId, refundedAt: new Date() },
+                $set: {
+                    refundId,
+                    refundedAt: new Date(),
+                    // A queued cancellation refund is final once the money
+                    // moved; an expired hold simply stays expired.
+                    ...(application.status === 'refund_pending' ? { status: 'refunded' } : {})
+                },
                 $unset: { refundClaimedAt: "" }
             }
         );
@@ -149,7 +236,8 @@ const recordStallRefund = async (application, refundId) => {
 export const refundUnfinalisedStall = async (
     application,
     paymentId,
-    reason = "Stall payment confirmed after the payment window expired"
+    reason = "Stall payment confirmed after the payment window expired",
+    amountOverride = null
 ) => {
     const staleBefore = new Date(Date.now() - REFUND_CLAIM_TTL_MS);
 
@@ -191,9 +279,9 @@ export const refundUnfinalisedStall = async (
         return { refunded: false, inFlight: true };
     }
 
-    const amount = claimed.paymentDetails?.razorpayAmount
+    const amount = amountOverride ?? (claimed.paymentDetails?.razorpayAmount
         ? claimed.paymentDetails.razorpayAmount / 100
-        : claimed.bidAmount;
+        : claimed.bidAmount);
 
     let result;
     try {
@@ -210,5 +298,76 @@ export const refundUnfinalisedStall = async (
     }
 
     await recordStallRefund(claimed, result.refund.id);
+    return { refunded: true, refundId: result.refund.id };
+};
+
+/**
+ * Refund a SECOND capture against an already-approved application. The
+ * settled payment stays approved; only the extra money goes back. The
+ * duplicateRefundPaymentId field is the one-time claim (mirrors orders).
+ */
+export const refundDuplicateStallCapture = async (application, paymentId, amountPaise = null) => {
+    if (application.duplicateRefundedAt) {
+        return { refunded: true, refundId: application.duplicateRefundId, already: true };
+    }
+    if (application.duplicateRefundPaymentId && application.duplicateRefundPaymentId !== paymentId) {
+        return { refunded: false, inFlight: true, retryable: true };
+    }
+
+    if (application.duplicateRefundPaymentId !== paymentId) {
+        const claimed = await FoodFestStallApplication.findOneAndUpdate(
+            { _id: application._id, duplicateRefundPaymentId: { $exists: false } },
+            { $set: { duplicateRefundPaymentId: paymentId } },
+            { new: true }
+        ).lean();
+        if (!claimed) return { refunded: false, inFlight: true, retryable: true };
+        application = claimed;
+    }
+
+    const unclaim = () => FoodFestStallApplication.updateOne(
+        { _id: application._id, duplicateRefundPaymentId: paymentId },
+        { $unset: { duplicateRefundPaymentId: "" } }
+    ).catch(() => {});
+    const record = (refundId) => FoodFestStallApplication.updateOne(
+        { _id: application._id },
+        { $set: { duplicateRefundId: refundId, duplicateRefundedAt: new Date() } }
+    ).catch((e) => console.error(`Stall application ${application._id}: duplicate refund ${refundId} could not be recorded:`, e.message));
+
+    let existingRefunds;
+    try {
+        existingRefunds = (await paymentService.listRefunds(paymentId)).items;
+    } catch (error) {
+        await unclaim();
+        return { refunded: false, failed: true, retryable: true, error: error.message };
+    }
+    const liveRefund = existingRefunds.find((refund) => refund?.status !== "failed");
+    if (liveRefund) {
+        if (liveRefund.status === "processed") {
+            await record(liveRefund.id);
+            return { refunded: true, refundId: liveRefund.id, recovered: true };
+        }
+        return { refunded: false, inFlight: true, retryable: true };
+    }
+
+    const amount = Number.isInteger(amountPaise) && amountPaise > 0
+        ? amountPaise / 100
+        : (application.paymentDetails?.razorpayAmount
+            ? application.paymentDetails.razorpayAmount / 100
+            : application.bidAmount);
+
+    let result;
+    try {
+        result = await paymentService.refundPayment(paymentId, amount, {
+            kind: "foodfest_stall",
+            applicationId: String(application._id),
+            reason: "Duplicate payment for already-approved stall"
+        });
+        if (!result?.refund?.id) throw new Error("gateway returned no refund id");
+    } catch (error) {
+        await unclaim();
+        return { refunded: false, failed: true, retryable: true, error: error.message };
+    }
+
+    await record(result.refund.id);
     return { refunded: true, refundId: result.refund.id };
 };

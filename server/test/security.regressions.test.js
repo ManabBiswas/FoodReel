@@ -32,7 +32,9 @@ const isUserOrPartner = (await import('../src/middlewares/isUserOrPartner.js')).
 const isAdmin = (await import('../src/middlewares/isAdmin.js')).default;
 const isFoodPartnerLoggedin = (await import('../src/middlewares/isFoodPartnerLoggedin.js')).default;
 const foodPartnerController = (await import('../src/controllers/foodPartner.controller.js')).default;
-const { handlePaymentFailure } = await import('../src/controllers/payment.controller.js');
+const { handlePaymentFailure, createPaymentOrder } = await import('../src/controllers/payment.controller.js');
+const paymentService = (await import('../src/services/payment.service.js')).default;
+const { initiateClaimedRefund } = await import('../src/services/refund.service.js');
 
 const realFindOne = adminModel.findOne.bind(adminModel);
 const realFindById = adminModel.findById.bind(adminModel);
@@ -43,6 +45,9 @@ const realPartnerUpdateOne = foodPartnerModel.updateOne.bind(foodPartnerModel);
 const realPartnerFindById = foodPartnerModel.findById.bind(foodPartnerModel);
 const realOrderFindOne = orderModel.findOne.bind(orderModel);
 const realOrderFindOneAndUpdate = orderModel.findOneAndUpdate.bind(orderModel);
+const realOrderUpdateOne = orderModel.updateOne.bind(orderModel);
+const realRefundPayment = paymentService.refundPayment;
+const realListRefunds = paymentService.listRefunds;
 const realSendPasswordResetEmail = emailService.sendPasswordResetEmail;
 
 after(() => {
@@ -55,6 +60,9 @@ after(() => {
     foodPartnerModel.updateOne = realPartnerUpdateOne;
     orderModel.findOne = realOrderFindOne;
     orderModel.findOneAndUpdate = realOrderFindOneAndUpdate;
+    orderModel.updateOne = realOrderUpdateOne;
+    paymentService.refundPayment = realRefundPayment;
+    paymentService.listRefunds = realListRefunds;
     emailService.sendPasswordResetEmail = realSendPasswordResetEmail;
 });
 
@@ -184,6 +192,52 @@ test('server.js connects to the DB before it starts listening', () => {
     const connectAt = src.indexOf('await connectDB()');
     assert.ok(connectAt > -1, 'connect is awaited at boot');
     assert.ok(connectAt < src.indexOf('httpServer.listen('), 'connect happens before listen');
+});
+
+// ---------- Batch 2: cancelled orders are not payable ----------
+
+test('createPaymentOrder refuses to reuse a gateway order for a cancelled order', async () => {
+    orderModel.findOne = async () => ({
+        _id: 'o1', currency: 'INR', pricing: { totalAmount: 500 },
+        paymentDetails: { method: 'razorpay', status: 'processing' }
+    });
+    orderModel.findOneAndUpdate = async () => null; // claim misses: cancelled
+    orderModel.findById = () => ({
+        select: () => ({
+            lean: async () => ({
+                status: 'cancelled',
+                pricing: { totalAmount: 500 },
+                paymentDetails: { razorpayOrderId: 'order_existing', razorpayAmount: 50000 }
+            })
+        })
+    });
+
+    const res = fakeRes();
+    await createPaymentOrder(
+        { user: { _id: 'u1' }, body: { orderId: 'o1' } },
+        res
+    );
+    assert.equal(res.statusCode, 409, 'a cancelled order must not hand back a payable gateway order');
+});
+
+// ---------- Batch 2: refunds list the gateway first ----------
+
+test('initiateClaimedRefund adopts an existing gateway refund instead of paying twice', async () => {
+    orderModel.findOneAndUpdate = async () => ({
+        _id: 'o1', paymentDetails: { razorpayPaymentId: 'pay_1', status: 'completed' }
+    });
+    orderModel.updateOne = async () => ({ modifiedCount: 1 });
+    let refundCalls = 0;
+    paymentService.refundPayment = async () => { refundCalls += 1; return { success: true, refund: { id: 'rfnd_new' } }; };
+    paymentService.listRefunds = async () => ({
+        items: [{ id: 'rfnd_existing', status: 'processed' }]
+    });
+
+    const result = await initiateClaimedRefund({ orderId: 'o1', amount: 500, initiatedBy: 'system' });
+    assert.equal(result.ok, true);
+    assert.equal(result.refund.refundId, 'rfnd_existing');
+    assert.equal(result.refund.recovered, true);
+    assert.equal(refundCalls, 0, 'the gateway must not be asked to refund twice');
 });
 
 test('adminProfile refuses a deactivated admin even with a valid token', async () => {

@@ -8,7 +8,7 @@ import FoodFestStallApplication from "../../models/FoodFestStallApplication.mode
 import FoodFestStallReview from "../../models/FoodFestStallReview.model.js";
 import EventProposal from "../../models/EventProposal.model.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
-import { cancelEventAndQueueRefunds } from "../../services/foodfest.cancellation.service.js";
+import { cancelEventAndQueueRefunds, expireEventPaymentHolds } from "../../services/foodfest.cancellation.service.js";
 import mongoose from "mongoose";
 
 const EVENT_UPDATABLE = ['name', 'description', 'venue', 'startTime', 'endTime', 'salesStart', 'salesEnd', 'bannerImage'];
@@ -168,6 +168,19 @@ export const deleteEvent = async (req, res) => {
             return res.status(409).json({   //409 for conflict
                 success: false,
                 message: `Cannot delete: ${liveTickets} ticket(s) are outstanding. Cancel and refund them first.`
+            });
+        }
+
+        // Paid stall fees are money owed back to partners; deleting the rows would erase the only record of it. Cancel (which queues refunds) instead.
+        const paidStalls = await FoodFestStallApplication.countDocuments({
+            eventId,
+            status: { $in: ['approved', 'refund_pending'] },
+            'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null }
+        });
+        if (paidStalls > 0) {
+            return res.status(409).json({
+                success: false,
+                message: `Cannot delete: ${paidStalls} paid stall(s) are outstanding. Cancel the event to refund them first.`
             });
         }
 
@@ -426,6 +439,9 @@ export const completeEvent = async (req, res) => {
 
         event.status = 'completed';
         await event.save();
+
+        // Unpaid holds die with the event; a late capture refunds instead of finalising against a completed event.
+        await expireEventPaymentHolds(eventId);
 
         res.status(200).json({ success: true, message: "Event marked as completed", event });
     } catch (error) {

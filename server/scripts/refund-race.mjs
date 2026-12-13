@@ -27,6 +27,8 @@ paymentService.refundPayment = async () => {
     await new Promise((r) => setTimeout(r, 50)); // widen the race window
     return { success: true, refund: { id: `rfnd_test_${gatewayCalls}`, status: 'processed' } };
 };
+// initiateClaimedRefund lists gateway refunds first (double-pay guard).
+paymentService.listRefunds = async () => ({ items: [] });
 
 const run = async () => {
     await mongoose.connect(testUrl, { serverSelectionTimeoutMS: 8000 });

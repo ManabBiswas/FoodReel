@@ -57,6 +57,7 @@ const { decideApplication } = await import('../src/controllers/foodfest/applicat
 const paymentService = (await import('../src/services/payment.service.js')).default;
 const { finalizeStallPayment } = await import('../src/services/foodfest.stall.service.js');
 const { sweepOnce } = await import('../src/services/foodfest.sweeper.js');
+const { cancelEventAndQueueRefunds } = await import('../src/services/foodfest.cancellation.service.js');
 const FoodFestEvent = (await import('../src/models/FoodFestEvent.model.js')).default;
 const FoodFestTicket = (await import('../src/models/FoodFestTicket.model.js')).default;
 const FoodFestStallApplication = (await import('../src/models/FoodFestStallApplication.model.js')).default;
@@ -761,4 +762,124 @@ test('the sweeper expires aged payment holds and reopens their slots only', need
     const storedEvent = await FoodFestEvent.findById(eventId);
     assert.equal(storedEvent.stallPositions[0].status, 'open');
     assert.equal(storedEvent.stallPositions[1].status, 'booked');
+});
+
+test('cancelling an event queues paid stall refunds and expires unpaid holds', needsDb, async () => {
+    await FoodFestEvent.findByIdAndUpdate(eventId, {
+        $set: { stallPositions: [{ name: 'Gate A', price: 5000 }, { name: 'Gate B', price: 4000 }] }
+    });
+    const event = await FoodFestEvent.findById(eventId);
+
+    const mkBid = async (position, partner) => {
+        const applied = await call(stallPartnerCtrl.applyForStall, {
+            foodPartner: { _id: partner._id },
+            params: { eventId: String(eventId) },
+            body: { proposedItems: [], positionId: String(position._id), bidAmount: position.price }
+        });
+        assert.equal(applied.statusCode, 201);
+        const decided = await call(organizerCtrl.decideMyStall, {
+            user: { _id: userId },
+            params: { eventId: String(eventId), appId: String(applied.payload.application._id) },
+            body: { decision: 'approved' }
+        });
+        assert.equal(decided.payload.application.status, 'payment_pending');
+        return applied.payload.application._id;
+    };
+
+    const paidId = await mkBid(event.stallPositions[0], { _id: partnerId });
+    await FoodFestStallApplication.updateOne({ _id: paidId }, {
+        $set: { 'paymentDetails.razorpayOrderId': 'order_stall_paid', 'paymentDetails.razorpayAmount': 500000 }
+    });
+    const paid = await finalizeStallPayment('order_stall_paid', 'pay_stall_paid', 'sig');
+    assert.equal(paid.success, true);
+    assert.equal(paid.application.status, 'approved');
+
+    const unpaidPartner = await makePartner();
+    const unpaidId = await mkBid(event.stallPositions[1], unpaidPartner);
+
+    const cancelled = await cancelEventAndQueueRefunds({ eventId, by: 'admin', reason: 'Severe weather warning' });
+    assert.equal(cancelled.ok, true);
+    assert.equal(cancelled.refundingStalls, 1);
+    assert.equal(cancelled.expiredStalls, 1);
+    assert.equal((await FoodFestStallApplication.findById(paidId)).status, 'refund_pending');
+    assert.equal((await FoodFestStallApplication.findById(unpaidId)).status, 'expired');
+
+    // The sweeper drains the paid stall's refund like ticket refunds.
+    const refundCalls = [];
+    paymentService.listRefunds = async () => ({ items: [] });
+    paymentService.refundPayment = async (paymentId, amount) => {
+        refundCalls.push({ paymentId, amount });
+        return { success: true, refund: { id: 'rfnd_stall_cancel', status: 'processed' } };
+    };
+    try {
+        const swept = await sweepOnce();
+        assert.equal(swept.stallRefunds.refunded, 1);
+        assert.equal(refundCalls.length, 1);
+        assert.equal(refundCalls[0].paymentId, 'pay_stall_paid');
+        assert.equal(refundCalls[0].amount, 5000);
+
+        const drained = await FoodFestStallApplication.findById(paidId).lean();
+        assert.equal(drained.status, 'refunded');
+        assert.equal(drained.refundId, 'rfnd_stall_cancel');
+    } finally {
+        delete paymentService.listRefunds;
+        delete paymentService.refundPayment;
+    }
+});
+
+test('a stall payment finalising after completion refunds instead of approving', needsDb, async () => {
+    const completedEvent = await makeEvent({
+        name: 'Completed Fest',
+        status: 'completed',
+        stallPositions: [{ name: 'Gate A', price: 5000 }]
+    });
+    const stall = await makeStall({
+        eventId: completedEvent._id,
+        status: 'payment_pending',
+        positionId: completedEvent.stallPositions[0]._id,
+        bidAmount: 5000,
+        paymentExpiresAt: new Date(Date.now() + 3600_000),
+        paymentDetails: { razorpayOrderId: 'order_stall_completed', razorpayAmount: 500000 }
+    });
+
+    const refundCalls = [];
+    paymentService.listRefunds = async () => ({ items: [] });
+    paymentService.refundPayment = async (paymentId, amount) => {
+        refundCalls.push({ paymentId, amount });
+        return { success: true, refund: { id: 'rfnd_stall_completed', status: 'processed' } };
+    };
+    try {
+        const result = await finalizeStallPayment('order_stall_completed', 'pay_stall_completed', null);
+        assert.equal(result.success, false);
+        assert.equal(result.refunded, true);
+        assert.equal(refundCalls.length, 1);
+        assert.equal((await FoodFestStallApplication.findById(stall._id)).status, 'expired');
+    } finally {
+        delete paymentService.listRefunds;
+        delete paymentService.refundPayment;
+    }
+});
+
+test('completing an event cancels pending tickets and expires stall holds', needsDb, async () => {
+    const pendingTicket = await makeTicket(userId, { status: 'pending_payment' });
+    const stall = await makeStall({
+        status: 'payment_pending',
+        paymentExpiresAt: new Date(Date.now() + 3600_000)
+    });
+
+    const res = await call(organizerCtrl.completeMyEvent, {
+        user: { _id: userId },
+        params: { eventId: String(eventId) }
+    });
+    assert.equal(res.statusCode, 200);
+
+    assert.equal((await FoodFestTicket.findById(pendingTicket._id)).status, 'cancelled');
+    assert.equal((await FoodFestStallApplication.findById(stall._id)).status, 'expired');
+});
+
+test('hot payment lookups are indexed on tickets and stall applications', needsDb, async () => {
+    const hasOrderIndex = (model) => model.schema.indexes()
+        .some(([fields]) => fields['paymentDetails.razorpayOrderId'] === 1);
+    assert.equal(hasOrderIndex(FoodFestTicket), true, 'ticket gateway-order lookup index');
+    assert.equal(hasOrderIndex(FoodFestStallApplication), true, 'stall gateway-order lookup index');
 });

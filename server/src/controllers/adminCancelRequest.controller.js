@@ -132,17 +132,38 @@ export const decideCancelRequest = async (req, res) => {
 
         if (verdict.rejection) {
             // The order goes back to being prepared. Nothing is cancelled and
-            // no money moves.
-            order.status = order.cancelRequest.previousStatus || RESUME_STATUS;
+            // no money moves. Conditional write: a concurrent customer cancel
+            // must win over this stale copy, never be overwritten by it.
+            const resumeStatus = order.cancelRequest.previousStatus || RESUME_STATUS;
+            const resumed = await orderModel.findOneAndUpdate(
+                { _id: orderId, status: 'cancel_requested', 'cancelRequest.status': 'rejected' },
+                {
+                    $set: { status: resumeStatus },
+                    $unset: { 'statusTimestamps.cancelRequestedAt': '' },
+                    $push: {
+                        orderNotes: {
+                            note: `Cancellation request rejected by admin${note ? `: ${note}` : ''}. The order must be prepared and delivered.`,
+                            addedBy: 'system'
+                        }
+                    }
+                },
+                { new: true }
+            );
+            if (!resumed) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'Order changed while deciding — please refresh',
+                    code: 'ORDER_CHANGED'
+                });
+            }
+
+            order.status = resumeStatus;
             order.statusTimestamps = order.statusTimestamps || {};
             order.statusTimestamps.cancelRequestedAt = undefined;
-
             order.orderNotes.push({
                 note: `Cancellation request rejected by admin${note ? `: ${note}` : ''}. The order must be prepared and delivered.`,
                 addedBy: 'system'
             });
-
-            await order.save();
 
             return res.status(200).json({
                 success: true,
@@ -156,7 +177,7 @@ export const decideCancelRequest = async (req, res) => {
         // approval.
         const refundDecision = decideRefundOnCancellation({ order, actor: 'admin' });
 
-        order.cancellation = {
+        const cancellation = {
             isCancelled: true,
             // The restaurant is the one that cannot serve the food, so this is
             // what the customer is told. The admin's approval is recorded on
@@ -167,16 +188,47 @@ export const decideCancelRequest = async (req, res) => {
             refundStatus: refundDecision.refundStatus,
             refundAmount: refundDecision.amount
         };
+
+        // Conditional write (see rejection path): never clobber a concurrent
+        // customer cancellation and its in-flight refund claim with save().
+        const cancelledOrder = await orderModel.findOneAndUpdate(
+            {
+                _id: orderId,
+                status: 'cancel_requested',
+                'cancelRequest.status': 'approved',
+                'cancellation.isCancelled': { $ne: true }
+            },
+            {
+                $set: {
+                    cancellation,
+                    status: 'cancelled',
+                    'statusTimestamps.cancelledAt': cancellation.cancelledAt
+                },
+                $push: {
+                    orderNotes: {
+                        note: `Cancellation request approved by admin${note ? `: ${note}` : ''}. Reason: ${order.cancelRequest.reason || 'Not specified'}`,
+                        addedBy: 'system'
+                    }
+                }
+            },
+            { new: true }
+        );
+        if (!cancelledOrder) {
+            return res.status(409).json({
+                success: false,
+                message: 'Order changed while deciding — please refresh',
+                code: 'ORDER_CHANGED'
+            });
+        }
+
+        order.cancellation = cancellation;
         order.status = 'cancelled';
         order.statusTimestamps = order.statusTimestamps || {};
-        order.statusTimestamps.cancelledAt = new Date();
-
+        order.statusTimestamps.cancelledAt = cancellation.cancelledAt;
         order.orderNotes.push({
             note: `Cancellation request approved by admin${note ? `: ${note}` : ''}. Reason: ${order.cancelRequest.reason || 'Not specified'}`,
             addedBy: 'system'
         });
-
-        await order.save();
 
         // The order is cancelled, so the coupon redemption returns to the pool.
         if (order.coupon?.couponId) {

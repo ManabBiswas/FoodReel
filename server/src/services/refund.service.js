@@ -88,6 +88,42 @@ export const initiateClaimedRefund = async ({ orderId, amount, initiatedBy = 'sy
     }
 
     try {
+        // Ask the gateway first: a previous attempt may have reached the
+        // gateway before failing locally. Issuing a second refund would pay
+        // the customer twice (mirrors the ticket/stall refund helpers).
+        let existingRefunds;
+        try {
+            existingRefunds = (await paymentService.listRefunds(order.paymentDetails.razorpayPaymentId)).items;
+        } catch (error) {
+            await releaseRefundClaim(order._id, error.message);
+            return { ok: false, code: 'GATEWAY_FAILED', message: 'Failed to initiate refund with payment gateway', status: 502, error: error.message };
+        }
+        const liveRefund = existingRefunds.find((refund) => refund?.status !== 'failed');
+        if (liveRefund) {
+            if (liveRefund.status === 'processed') {
+                await orderModel.updateOne(
+                    { _id: order._id },
+                    {
+                        $set: { 'cancellation.refundId': liveRefund.id },
+                        $push: { orderNotes: { note: `Refund already at gateway: ${liveRefund.id}`, addedBy: 'system' } },
+                    }
+                );
+                return {
+                    ok: true,
+                    refund: {
+                        orderId: order._id,
+                        refundAmount: amount,
+                        refundId: liveRefund.id,
+                        status: liveRefund.status,
+                        expectedProcessingTime: '5-7 business days',
+                        recovered: true,
+                    },
+                };
+            }
+            // A refund is already moving at the gateway; keep the claim.
+            return { ok: false, code: 'REFUND_IN_FLIGHT', message: 'A refund is already in progress', status: 409 };
+        }
+
         const result = await paymentService.refundPayment(
             order.paymentDetails.razorpayPaymentId,
             amount,

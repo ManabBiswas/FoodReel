@@ -71,6 +71,9 @@ const foodFestTicketSchema = new mongoose.Schema({
     refundClaimedAt: { type: Date },
     refundId: { type: String },
     refundedAt: { type: Date },
+    duplicateRefundPaymentId: { type: String },
+    duplicateRefundId: { type: String },
+    duplicateRefundedAt: { type: Date },
     cancelledAt: { type: Date }
 }, {
     timestamps: true
@@ -78,6 +81,11 @@ const foodFestTicketSchema = new mongoose.Schema({
 
   foodFestTicketSchema.index({ eventId: 1, status: 1 });
   foodFestTicketSchema.index({ user: 1, eventId: 1 });
+  foodFestTicketSchema.index(
+      { 'paymentDetails.razorpayOrderId': 1 },
+      { unique: true, sparse: true }
+  );
+  foodFestTicketSchema.index({ status: 1, createdAt: 1 });
   // Only crashed releases carry the flag, so index just those.
   foodFestTicketSchema.index(
       { seatReleasePending: 1 },

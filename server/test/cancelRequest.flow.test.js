@@ -222,7 +222,7 @@ describe('the admin decision does the cancelling', () => {
             fn.indexOf('if (verdict.rejection)'),
             fn.indexOf('// Approving cancels the order')
         );
-        assert.match(rejectionBranch, /order\.status = order\.cancelRequest\.previousStatus/, 'it must resume the previous status');
+        assert.match(rejectionBranch, /resumeStatus = order\.cancelRequest\.previousStatus/, 'it must resume the previous status');
         assert.doesNotMatch(rejectionBranch, /initiateClaimedRefund/, 'a rejection must not refund anything');
         assert.doesNotMatch(rejectionBranch, /isCancelled: true/, 'a rejection must not cancel the order');
     });

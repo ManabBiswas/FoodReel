@@ -2,10 +2,12 @@ import FoodFestTicket from "../models/FoodFestTicket.model.js";
 import FoodFestEvent from "../models/FoodFestEvent.model.js";
 import FoodFestStallApplication from "../models/FoodFestStallApplication.model.js";
 import mongoose from "mongoose";
+import orderModel from "../models/order.model.js";
 import { supportsTransactions } from "./transactionSupport.js";
 import { expireTicketAndReleaseSeat, releaseReservedSeat } from "./foodfest.seat.service.js";
 import { refundUnfinalisedTicket } from "./foodfest.ticket.service.js";
-import { expireStallPaymentHold } from "./foodfest.stall.service.js";
+import { expireStallPaymentHold, refundUnfinalisedStall } from "./foodfest.stall.service.js";
+import { initiateClaimedRefund } from "./refund.service.js";
 
 const REFUND_BATCH_SIZE = 20;
 const CANCELLED_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -82,7 +84,9 @@ const expirePendingTickets = async () => {
     const queued = await queueMissedCancelledTickets();
     const refunds = await drainCancelledEventRefunds();
     const stalls = await expireStallPaymentHolds();
-    return { expired, repaired, queued, refunds, stalls };
+    const stallRefunds = await drainCancelledStallRefunds();
+    const orderRefunds = await retryFailedOrderRefunds();
+    return { expired, repaired, queued, refunds, stalls, stallRefunds, orderRefunds };
 };
 
 /**
@@ -107,6 +111,78 @@ const expireStallPaymentHolds = async () => {
     }
     if (expired) console.log(`Sweeper: expired ${expired} unpaid stall payment hold(s)`);
     return expired;
+};
+
+/** Drain paid-stall refunds queued by event cancellation, same batching
+ *  and claim discipline as ticket refunds. On success the application
+ *  becomes `refunded` (see recordStallRefund). */
+const drainCancelledStallRefunds = async () => {
+    const stalls = await FoodFestStallApplication.find({
+        status: 'refund_pending',
+        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null }
+    }).limit(REFUND_BATCH_SIZE);
+
+    let refunded = 0;
+    if (stalls.length) {
+        console.log(`Sweeper: refunding ${stalls.length} cancelled-event stall(s)`);
+    }
+    for (const stall of stalls) {
+        try {
+            const result = await refundUnfinalisedStall(
+                stall,
+                stall.paymentDetails.razorpayPaymentId,
+                'Event cancelled'
+            );
+            if (result.refunded) refunded++;
+        } catch (error) {
+            console.error(`Failed to refund cancelled-event stall ${stall._id}:`, error.message);
+        }
+    }
+    return { attempted: stalls.length, refunded };
+};
+
+/**
+ * Retry order refunds that failed transiently at the gateway. Without this,
+ * one Razorpay blip during a cancellation strands the customer's money
+ * forever (nothing else ever re-reads `failed`). Stuck `processing` claims
+ * older than 15 minutes are released to `failed` first so the claim in
+ * initiateClaimedRefund can win again — the gateway list-first check there
+ * makes the retry safe against double-paying.
+ */
+const retryFailedOrderRefunds = async () => {
+    const staleBefore = new Date(Date.now() - 15 * 60 * 1000);
+    const orders = await orderModel.find({
+        'paymentDetails.status': 'completed',
+        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null },
+        $or: [
+            { 'cancellation.refundStatus': 'failed' },
+            { 'cancellation.refundStatus': 'processing', 'cancellation.refundInitiatedAt': { $lt: staleBefore } }
+        ]
+    }).select('_id cancellation pricing paymentDetails').limit(REFUND_BATCH_SIZE);
+
+    let retried = 0;
+    for (const order of orders) {
+        try {
+            if (order.cancellation?.refundStatus === 'processing') {
+                await orderModel.updateOne(
+                    { _id: order._id, 'cancellation.refundStatus': 'processing' },
+                    { $set: { 'cancellation.refundStatus': 'failed' } }
+                );
+            }
+            const amount = order.cancellation?.refundAmount || order.pricing?.totalAmount;
+            const result = await initiateClaimedRefund({
+                orderId: order._id,
+                amount,
+                initiatedBy: 'system',
+                reason: 'Retrying failed order refund'
+            });
+            if (result.ok) retried++;
+        } catch (error) {
+            console.error(`Failed to retry order refund ${order._id}:`, error.message);
+        }
+    }
+    if (retried) console.log(`Sweeper: retried ${retried} failed order refund(s)`);
+    return retried;
 };
 
 /**

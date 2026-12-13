@@ -86,6 +86,14 @@ export const createPaymentOrder = async (req, res) => {
             .select('paymentDetails status pricing')
             .lean();
         if (current?.paymentDetails?.razorpayOrderId) {
+            // A cancelled order must never hand back a payable gateway order,
+            // even if one was minted before the cancellation landed.
+            if (current.status === 'cancelled' || current.status === 'cancel_requested') {
+                return res.status(409).json({
+                    success: false,
+                    message: 'This order cannot be paid (already cancelled or being processed).',
+                });
+            }
             return res.status(200).json({
                 success: true,
                 reused: true,
@@ -135,13 +143,15 @@ export const createPaymentOrder = async (req, res) => {
         });
     }
 
-    // Write the gateway order id onto the claimed slot.
+    // Write the gateway order id onto the claimed slot. Conditional on the
+    // order not having been cancelled while the gateway call was in flight —
+    // an unconditional write would hand back a payable id for a dead order.
     const razorpayAmount = Number.isInteger(razorpayOrder.amount)
       ? razorpayOrder.amount
       : toPaise(order.pricing.totalAmount);
 
-    await orderModel.updateOne(
-        { _id: orderId },
+    const written = await orderModel.updateOne(
+        { _id: orderId, status: { $nin: ['cancelled', 'cancel_requested'] } },
         {
             $set: {
                 'paymentDetails.razorpayOrderId': razorpayOrder.order_id,
@@ -149,6 +159,12 @@ export const createPaymentOrder = async (req, res) => {
             },
         }
     );
+    if (!written.modifiedCount) {
+        return res.status(409).json({
+          success: false,
+          message: 'This order cannot be paid (already cancelled or being processed).'
+        });
+    }
 
     res.status(200).json({
       success: true,
@@ -538,7 +554,9 @@ export const razorpayWebhook = async (req, res) => {
         const result = await finalizeTicketPayment(
             entityForTickets.order_id,
             entityForTickets.id,
-            null // webhook already authenticated the event; no signature to re-check
+            null, // webhook already authenticated the event; no signature to re-check
+            null,
+            { amount: entityForTickets.amount, currency: entityForTickets.currency }
         );
 
         const settled = Boolean(result?.success || result?.alreadyFinalised);
@@ -594,7 +612,8 @@ export const razorpayWebhook = async (req, res) => {
         const result = await finalizeStallPayment(
             entityForStalls.order_id,
             entityForStalls.id,
-            null // webhook already authenticated the event; no signature to re-check
+            null, // webhook already authenticated the event; no signature to re-check
+            { amount: entityForStalls.amount, currency: entityForStalls.currency }
         );
 
         const settled = Boolean(result?.success || result?.alreadyFinalised);
@@ -662,13 +681,17 @@ export const razorpayWebhook = async (req, res) => {
             await applyWebhookChanges(order, decision);
             break;
 
-        case ACTION.REJECT:
+        case ACTION.REJECT: {
             // The capture is HMAC-authentic and money really moved, so hand it
             // back instead of only logging. Two shapes:
             //  - we never recorded this capture (cancelled order, verify never
             //    ran): record it, then run the standard guarded refund;
             //  - a second payment against an order already settled by another:
             //    refund THAT payment — never the one that settled the order.
+            // If the hand-back itself fails transiently we flip the ledger
+            // outcome to `error` and answer 503 below, so Razorpay redelivers
+            // instead of the money stranding on a 200.
+            let refundRetryable = false;
             if (
                 order &&
                 (decision.code === 'ORDER_CANCELLED' || decision.code === 'DUPLICATE_CAPTURE') &&
@@ -714,6 +737,7 @@ export const razorpayWebhook = async (req, res) => {
                                 throw new Error(result?.error || 'unknown error');
                             }
                         } catch (err) {
+                            refundRetryable = true;
                             await orderModel.updateOne(
                                 { _id: order._id, 'paymentDetails.duplicateRefundPaymentId': capturedId },
                                 { $unset: { 'paymentDetails.duplicateRefundPaymentId': '' } }
@@ -758,6 +782,9 @@ export const razorpayWebhook = async (req, res) => {
                                 reason: `Webhook ${decision.code}: ${decision.message}`,
                             });
                             if (!claimed?.ok) {
+                                if (claimed?.code === 'GATEWAY_FAILED' || claimed?.code === 'REFUND_IN_FLIGHT') {
+                                    refundRetryable = true;
+                                }
                                 console.error(
                                     `[req:${req.id}] Webhook refund not started for order ${order._id}: ${claimed?.code || 'unknown'}`
                                 );
@@ -778,7 +805,12 @@ export const razorpayWebhook = async (req, res) => {
                     receivedAmount: decision.receivedAmount,
                 })
             );
+            if (refundRetryable) {
+                await recordWebhookOutcome(eventId, { action: ACTION.REJECT, code: decision.code }, true);
+                return res.status(503).json({ success: false, handled: 'webhook_reject_refund', retryable: true });
+            }
             break;
+        }
 
         default:
             console.log(`Webhook ${event} ignored: ${decision.reason}`);

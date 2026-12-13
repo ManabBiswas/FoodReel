@@ -971,7 +971,8 @@ async function cancelOrder(req, res) {
 
         const refundDecision = decideRefundOnCancellation({ order, actor: 'admin' });
 
-        order.cancellation = {
+        // Persist atomically: a customer cancellation (with its refund claim)
+        const cancellation = {
             isCancelled: true,
             cancelledBy: 'admin',
             cancelledAt: new Date(),
@@ -979,17 +980,41 @@ async function cancelOrder(req, res) {
             refundStatus: refundDecision.refundStatus,
             refundAmount: refundDecision.amount,
         };
+        const claimedOrder = await orderModel.findOneAndUpdate(
+            {
+                _id: orderId,
+                status: { $in: ['pending', 'confirmed', 'preparing'] },
+                'cancellation.isCancelled': { $ne: true },
+            },
+            {
+                $set: {
+                    cancellation,
+                    status: 'cancelled',
+                    'statusTimestamps.cancelledAt': cancellation.cancelledAt,
+                },
+                // addedBy has no 'admin' value; the note text records the actor.
+                $push: {
+                    orderNotes: {
+                        note: `Order cancelled by admin${reason ? `: ${reason}` : ''}`,
+                        addedBy: 'system',
+                    },
+                },
+            },
+            { new: true }
+        );
+        if (!claimedOrder) {
+            return res.status(409).json({ error: "Order was just changed by someone else — refresh and retry" });
+        }
+
+        // Mirror onto the populated in-memory document for coupon/email/response.
+        order.cancellation = cancellation;
         order.status = 'cancelled';
         order.statusTimestamps = order.statusTimestamps || {};
-        order.statusTimestamps.cancelledAt = new Date();
-
-        // addedBy has no 'admin' value; the note text records the actor.
+        order.statusTimestamps.cancelledAt = cancellation.cancelledAt;
         order.orderNotes.push({
             note: `Order cancelled by admin${reason ? `: ${reason}` : ''}`,
             addedBy: 'system',
         });
-
-        await order.save();
 
         if (order.coupon?.couponId) {
             await couponService.releaseCoupon(order);

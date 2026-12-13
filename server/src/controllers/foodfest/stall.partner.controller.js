@@ -197,6 +197,12 @@ export const createStallPayment = async (req, res) => {
             return res.status(409).json({ success: false, message: "The payment window for this stall has expired" });
         }
 
+        // Never take stall money for a dead event. (Cancellation also expires the hold, so this is belt-and-braces for completions/races.)
+        const eventStatus = await FoodFestEvent.findById(application.eventId).select('status').lean(); 
+        if (eventStatus?.status === 'cancelled' || eventStatus?.status === 'completed') {
+            return res.status(409).json({ success: false, message: "This event is no longer available for stall payments" });
+        }
+
         const existingOrderId = application.paymentDetails?.razorpayOrderId;
         if (existingOrderId) {
             return res.status(200).json({

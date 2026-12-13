@@ -53,6 +53,8 @@ const paymentService = (await import('../src/services/payment.service.js')).defa
 const { finalizeTicketPayment } = await import('../src/services/foodfest.ticket.service.js');
 const { verifyTicketPaymentBinding } = await import('../src/services/payment.verification.js');
 const FoodFestTicket = (await import('../src/models/FoodFestTicket.model.js')).default;
+const FoodFestEvent = (await import('../src/models/FoodFestEvent.model.js')).default;
+const FoodFestTier = (await import('../src/models/FoodFestTier.model.js')).default;
 
 // Transactions use mongod's 5ms lock timeout. On a fresh database, the model's
 // async index builds hold a catalog lock and every transactional claim fails
@@ -313,6 +315,92 @@ test('already valid ticket: idempotent success, no refund call', needsDb, async 
     assert.equal(result.alreadyFinalised, true);
     assert.equal(result.retryable, undefined, 'settled money needs no webhook retry');
     assert.equal(refundCalls.length, 0, 'money already settled must not be refunded');
+});
+
+test('webhook amount mismatch refunds the captured amount and never validates', needsDb, async () => {
+    const ticket = await makeTicket({ status: 'pending_payment' });
+    const paymentId = paymentIdFor(ticket);
+
+    const result = await finalizeTicketPayment(
+        orderIdOf(ticket), paymentId, null, null,
+        { amount: 100, currency: 'INR' } // ₹1 captured against a ₹500 ticket
+    );
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'AMOUNT_MISMATCH');
+    assert.equal(result.refunded, true);
+    assert.equal(refundCalls.length, 1);
+    assert.equal(refundCalls[0][1], 1, 'the captured ₹1 is what gets refunded');
+    assert.equal((await FoodFestTicket.findById(ticket._id).lean()).status, 'refunded');
+});
+
+test('a second capture on a valid ticket is refunded without touching the ticket', needsDb, async () => {
+    const ticket = await makeTicket({
+        status: 'valid',
+        paymentDetails: {
+            razorpayOrderId: `order_${new mongoose.Types.ObjectId()}`,
+            razorpayPaymentId: 'pay_settled_first',
+            razorpayAmount: 50000
+        }
+    });
+
+    const result = await finalizeTicketPayment(
+        orderIdOf(ticket), 'pay_second_capture', null, null,
+        { amount: 50000, currency: 'INR' }
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(result.alreadyFinalised, true);
+    assert.equal(result.duplicateRefunded, true);
+    assert.equal(refundCalls.length, 1);
+    assert.equal(refundCalls[0][0], 'pay_second_capture');
+
+    const stored = await FoodFestTicket.findById(ticket._id).lean();
+    assert.equal(stored.status, 'valid', 'the settled ticket is untouched');
+    assert.equal(stored.paymentDetails.razorpayPaymentId, 'pay_settled_first');
+    assert.equal(stored.duplicateRefundId, 'rfnd_pay_second_capture');
+
+    // Redelivery of the same second capture must not refund twice.
+    const again = await finalizeTicketPayment(
+        orderIdOf(ticket), 'pay_second_capture', null, null,
+        { amount: 50000, currency: 'INR' }
+    );
+    assert.equal(again.duplicateRefunded, true);
+    assert.equal(refundCalls.length, 1);
+});
+
+test('a payment finalising after completion refunds instead of validating', needsDb, async () => {
+    const now = Date.now();
+    const event = await FoodFestEvent.create({
+        name: 'Done Fest',
+        venue: { address: '1 Main Street', city: 'Pune' },
+        startTime: new Date(now - 3600_000),
+        endTime: new Date(now - 1800_000),
+        salesStart: new Date(now - 86400_000),
+        salesEnd: new Date(now - 3600_000),
+        status: 'completed',
+        organizerType: 'user',
+        organizer: new mongoose.Types.ObjectId(),
+        organizerAccess: true
+    });
+    const tier = await FoodFestTier.create({
+        eventId: event._id, name: 'GA', price: 500, quantity: 10, reserved: 1
+    });
+    const ticket = await makeTicket({
+        status: 'pending_payment', eventId: event._id, tierId: tier._id
+    });
+
+    const result = await finalizeTicketPayment(orderIdOf(ticket), paymentIdFor(ticket), 'sig');
+
+    assert.equal(result.success, false);
+    assert.equal(result.refunded, true);
+    assert.equal(refundCalls.length, 1);
+
+    const stored = await FoodFestTicket.findById(ticket._id).lean();
+    assert.equal(stored.status, 'refunded', 'never becomes valid for a completed event');
+    const storedTier = await FoodFestTier.findById(tier._id).lean();
+    assert.equal(storedTier.reserved, 0, 'the held seat is released');
+    assert.equal(storedTier.sold, 0);
 });
 
 test('already used ticket: idempotent success, no refund call', needsDb, async () => {

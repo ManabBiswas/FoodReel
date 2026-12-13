@@ -9,7 +9,7 @@ import { decideApplication } from "./application.admin.controller.js";
 import userModel from "../../models/user.Model.js";
 import { serverFail } from "../../utils/apiError.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
-import { cancelEventAndQueueRefunds } from "../../services/foodfest.cancellation.service.js";
+import { cancelEventAndQueueRefunds, expireEventPaymentHolds } from "../../services/foodfest.cancellation.service.js";
 
 const EVENT_UPDATABLE = [
     'name',
@@ -622,6 +622,9 @@ export const completeMyEvent = async (req, res) => {
 
         event.status = 'completed';
         await event.save();
+
+        // Unpaid holds die with the event (see admin completeEvent).
+        await expireEventPaymentHolds(event._id);
 
         res.status(200).json({ success: true, message: "Event marked as completed", event });
     } catch (error) {
