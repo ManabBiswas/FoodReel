@@ -437,6 +437,14 @@ export const completeEvent = async (req, res) => {
         const event = await FoodFestEvent.findById(eventId);
         if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
+        // Mirrors completeMyEvent
+        if (!['published', 'live'].includes(event.status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Only published or live events can be completed"
+            });
+        }
+
         event.status = 'completed';
         await event.save();
 

@@ -8,8 +8,10 @@ import { expireTicketAndReleaseSeat, releaseReservedSeat } from "./foodfest.seat
 import { refundUnfinalisedTicket } from "./foodfest.ticket.service.js";
 import { expireStallPaymentHold, refundUnfinalisedStall } from "./foodfest.stall.service.js";
 import { initiateClaimedRefund } from "./refund.service.js";
+import { runBounded } from "../utils/concurrency.js";
 
 const REFUND_BATCH_SIZE = 20;
+const REFUND_CONCURRENCY = 5;
 const CANCELLED_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 let sweeperInterval = null;
@@ -126,7 +128,7 @@ const drainCancelledStallRefunds = async () => {
     if (stalls.length) {
         console.log(`Sweeper: refunding ${stalls.length} cancelled-event stall(s)`);
     }
-    for (const stall of stalls) {
+    await runBounded(stalls, REFUND_CONCURRENCY, async (stall) => {
         try {
             const result = await refundUnfinalisedStall(
                 stall,
@@ -137,7 +139,7 @@ const drainCancelledStallRefunds = async () => {
         } catch (error) {
             console.error(`Failed to refund cancelled-event stall ${stall._id}:`, error.message);
         }
-    }
+    });
     return { attempted: stalls.length, refunded };
 };
 
@@ -161,7 +163,7 @@ const retryFailedOrderRefunds = async () => {
     }).select('_id cancellation pricing paymentDetails').limit(REFUND_BATCH_SIZE);
 
     let retried = 0;
-    for (const order of orders) {
+    await runBounded(orders, REFUND_CONCURRENCY, async (order) => {
         try {
             if (order.cancellation?.refundStatus === 'processing') {
                 await orderModel.updateOne(
@@ -180,7 +182,7 @@ const retryFailedOrderRefunds = async () => {
         } catch (error) {
             console.error(`Failed to retry order refund ${order._id}:`, error.message);
         }
-    }
+    });
     if (retried) console.log(`Sweeper: retried ${retried} failed order refund(s)`);
     return retried;
 };
@@ -221,7 +223,7 @@ const drainCancelledEventRefunds = async () => {
         console.log(`Sweeper: refunding ${tickets.length} cancelled-event ticket(s)`);
     }
 
-    for (const ticket of tickets) {
+    await runBounded(tickets, REFUND_CONCURRENCY, async (ticket) => {
         try {
             const result = await refundUnfinalisedTicket(
                 ticket,
@@ -232,7 +234,7 @@ const drainCancelledEventRefunds = async () => {
         } catch (error) {
             console.error(`Failed to refund cancelled-event ticket ${ticket._id}:`, error.message);
         }
-    }
+    });
 
     return { attempted: tickets.length, refunded };
 };

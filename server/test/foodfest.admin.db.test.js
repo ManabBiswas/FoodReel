@@ -44,6 +44,7 @@ const {
     createZone,
     createTier,
     updateTier,
+    completeEvent,
     deleteEvent
 } = await import('../src/controllers/foodfest/event.admin.controller.js');
 const { scanTicket } = await import('../src/controllers/foodfest/scan.gate.controller.js');
@@ -110,6 +111,15 @@ test('an invalid QR token is a 400 and writes no check-in row', needsDb, async (
     assert.equal(statusCode, 400, 'a bad QR must be a client error, not a 500');
     assert.equal(payload.reason, 'invalid_token');
     assert.equal(await FoodFestCheckIn.countDocuments({}), 0);
+});
+
+test('a cancelled event cannot be completed', needsDb, async () => {
+    const event = await makeEvent({ status: 'cancelled' });
+
+    const { statusCode } = await call(completeEvent, { params: { eventId: String(event._id) } });
+
+    assert.equal(statusCode, 400, 'completing a cancelled event would stack on its refund queue');
+    assert.equal((await FoodFestEvent.findById(event._id)).status, 'cancelled');
 });
 
 test('the admin event list includes drafts and is newest first', needsDb, async () => {

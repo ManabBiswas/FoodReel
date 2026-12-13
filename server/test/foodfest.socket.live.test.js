@@ -63,8 +63,6 @@ let initSocketIO;
 let emitTicketSold;
 let emitZoneUpdate;
 let emitZoneAlert;
-let emitCheckIn;
-let emitOrderPlaced;
 let server;
 let ioServer;
 let url;
@@ -90,8 +88,6 @@ if (connected) {
         emitTicketSold,
         emitZoneUpdate,
         emitZoneAlert,
-        emitCheckIn,
-        emitOrderPlaced,
     } = await import('../src/services/foodfest.socket.service.js'));
     const { default: app } = await import('../src/app.js');
 
@@ -244,7 +240,7 @@ test('a ticket holder receives every event emitted into the room', needsStack, a
     await opened(socket);
 
     const seen = new Map();
-    for (const name of ['ticket.sold', 'zone.update', 'zone.alert', 'checkin.admitted', 'order.placed']) {
+    for (const name of ['ticket.sold', 'zone.update', 'zone.alert']) {
         socket.on(name, (payload) => seen.set(name, payload));
     }
 
@@ -254,11 +250,32 @@ test('a ticket holder receives every event emitted into the room', needsStack, a
     emitTicketSold(String(event._id), { kind: 'ticket.sold' });
     emitZoneUpdate(String(event._id), { kind: 'zone.update' });
     emitZoneAlert(String(event._id), { kind: 'zone.alert' });
-    emitCheckIn(String(event._id), { kind: 'checkin.admitted' });
-    emitOrderPlaced(String(event._id), { kind: 'order.placed' });
 
-    await waitFor(() => seen.size === 5);
+    await waitFor(() => seen.size === 3);
     assert.deepEqual(seen.get('zone.alert'), { kind: 'zone.alert' });
+
+    socket.close();
+});
+
+test('a session revoked after connect cannot join an event room', needsStack, async () => {
+    const late = await User.create({
+        firstName: 'Late', lastName: 'Revoked', email: 'socket-late@test.local', password: 'x'
+    });
+    const socket = openSocket(tokenFor(late._id));
+    await opened(socket);
+
+    const errors = [];
+    socket.on('event:error', (payload) => errors.push(payload));
+
+    await User.updateOne({ _id: late._id }, { $inc: { tokenVersion: 1 } });
+    socket.emit('joinEvent', String(event._id));
+    await waitFor(() => errors.length === 1);
+    assert.match(errors[0].message, /Session expired/i);
+
+    await User.updateOne({ _id: late._id }, { $set: { isBlocked: true } });
+    socket.emit('joinEvent', String(event._id));
+    await waitFor(() => errors.length === 2);
+    assert.match(errors[1].message, /Account blocked/i);
 
     socket.close();
 });

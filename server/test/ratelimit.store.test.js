@@ -180,6 +180,29 @@ test('every limiter declares a shared store', async () => {
     }
 });
 
+test('payment and admin limiters bucket per account, not per venue IP', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const src = fs.readFileSync(
+        path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/middlewares/rateLimiter.js'),
+        'utf8'
+    );
+
+    assert.match(
+        src,
+        /const accountKey = \(req\) => \{[\s\S]*?req\.user\?\._id[\s\S]*?req\.foodPartner\?\._id[\s\S]*?req\.admin\?\._id[\s\S]*?ipKeyGenerator\(req\.ip\)/,
+        'the shared key must prefer every authenticated account before falling back to IP'
+    );
+
+    for (const name of ['rateLimiter', 'adminRateLimiter']) {
+        const body = src.slice(src.indexOf(`export const ${name} = rateLimit({`));
+        assert.match(body.slice(0, 500), /keyGenerator: accountKey/, `${name} must bucket per account`);
+    }
+
+    assert.match(src, /limit: 1000,/, 'the global ceiling must leave room for venue-wide wifi');
+});
+
 // ---------- regression: the startup lockout ----------
 
 test('a request during connection does not pin the store to memory', needsDb, async () => {

@@ -202,6 +202,46 @@ test('public user-post feed strips likes and comments too', needsDb, async () =>
     assert.equal(post.comments, undefined);
 });
 
+test('a user profile lists the owner\'s own posts, newest first', needsDb, async () => {
+    const me = await makeUser('Owner');
+    const other = await makeUser('Other');
+    await UserPost.create([
+        {
+            title: 'Older post',
+            type: 'image',
+            image: 'older.jpg',
+            postedBy: me._id,
+            createdAt: new Date(Date.now() - 60_000)
+        },
+        {
+            title: 'Newer post',
+            type: 'video',
+            video: 'newer.mp4',
+            postedBy: me._id
+        },
+        {
+            title: 'Someone else',
+            type: 'image',
+            image: 'other.jpg',
+            postedBy: other._id
+        }
+    ]);
+
+    const { statusCode, payload } = await call(
+        userPostController.getUserPostsByUserId,
+        { user: me }
+    );
+
+    assert.equal(statusCode, 200);
+    assert.deepEqual(
+        payload.data.map((post) => post.title),
+        ['Newer post', 'Older post'],
+        'the profile endpoint must return only the owner\'s posts, newest first'
+    );
+    assert.equal(payload.data[0].video, 'newer.mp4');
+    assert.equal(payload.data[1].image, 'older.jpg');
+});
+
 test('socket rooms admit only the organizer, an admin or a ticket holder', needsDb, async () => {
     const organizer = await makeUser('Organizer');
     const holder = await makeUser('Holder');

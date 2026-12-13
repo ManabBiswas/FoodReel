@@ -1,5 +1,13 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { buildStore } from './rateLimitStore.js';
+
+// Bucket by account when the route has already authenticated, so a whole venue
+// behind one NAT does not share a single payment or gate bucket. The IP
+// fallback goes through the helper so IPv6 clients cannot rotate within a /56.
+const accountKey = (req) => {
+  const id = req.user?._id || req.foodPartner?._id || req.admin?._id;
+  return id ? `acct:${id}` : ipKeyGenerator(req.ip);
+};
 
 // Rate limiting is skipped ONLY when the environment explicitly says it is a
 // throwaway dev/test context. The previous check (`!== 'production'`) failed
@@ -14,6 +22,7 @@ export const rateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   limit: 30, // Shared across payment create/verify — 10 let a couple of
            // failed checkouts lock a user out of paying entirely.
+  keyGenerator: accountKey, // Mounted after auth: bucket per user/partner.
   message: 'Too many payment requests, please try again later',
   standardHeaders: true,
   legacyHeaders: false,
@@ -22,9 +31,8 @@ export const rateLimiter = rateLimit({
 
 export const globalRateLimiter = rateLimit({
   store: buildStore({ windowMs: 15 * 60 * 1000, prefix: 'global' }),
-  windowMs: 15 * 60 * 1000,
-  limit: 300, // Per-IP (trust proxy is set).  
-  // a single page load fires ~7 API calls (3 auth verifies + cart + contexts).
+  windowMs: 15 * 60 * 1000, //15 minute
+  limit: 700, // Per-IP (trust proxy is set)
   message: 'Too many requests, please try again later',
   standardHeaders: true,
   legacyHeaders: false,
@@ -56,6 +64,7 @@ export const adminRateLimiter = rateLimit({
   store: buildStore({ windowMs: 60 * 1000, prefix: 'admin' }),
   windowMs: 60 * 1000,
     limit: 120,
+    keyGenerator: accountKey, // Per admin when mounted after isAdmin (gate scans).
     message: 'Too many admin requests, please slow down',
     standardHeaders: true,
     legacyHeaders: false,

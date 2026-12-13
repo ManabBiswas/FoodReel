@@ -18,6 +18,17 @@ export const supportsTransactions = async () => {
     return transactionsSupported;
 };
 
+export const runWithTransaction = async (work) => {
+    if (!(await supportsTransactions())) return work(null);
+
+    const session = await mongoose.startSession();
+    try {
+        return await session.withTransaction(() => work(session));
+    } finally {
+        await session.endSession();
+    }
+};
+
 /** Test seam: forget the cached probe result. */
 export const resetTransactionProbe = () => {
     transactionsSupported = null;

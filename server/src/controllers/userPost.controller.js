@@ -4,7 +4,6 @@ import UserPost from '../models/userPost.model.js'
 import foodModel from '../models/food.model.js'
 import FoodPartner from '../models/foodPartner.Model.js'
 import mongoose from 'mongoose'
-import { v4 as uuid } from 'uuid'
 import { resolveSort, POST_SORT_FIELDS } from '../utils/sortQuery.js'
 import { publicPosts } from '../utils/publicPost.js'
 

@@ -5,7 +5,7 @@ import paymentService from "../../services/payment.service.js";
 import { verifyTicketPaymentBinding } from "../../services/payment.verification.js";
 import { finalizeTicketPayment } from "../../services/foodfest.ticket.service.js";
 import { expireTicketAndReleaseSeat } from "../../services/foodfest.seat.service.js";
-import { supportsTransactions } from "../../services/transactionSupport.js";
+import { runWithTransaction } from "../../services/transactionSupport.js";
 import { serverFail } from "../../utils/apiError.js";
 import mongoose from "mongoose";
 
@@ -57,7 +57,6 @@ export const getEventDetails = async (req, res) => {
 };
 
 export const purchaseTicket = async (req, res) => {
-    let session = null;
     try {
         const { eventId, tierId } = req.body;
         const userId = req.user._id;
@@ -66,77 +65,75 @@ export const purchaseTicket = async (req, res) => {
             return res.status(400).json({ success: false, message: "eventId and tierId are required" });
         }
 
-        // Phase 1: reserve inventory + create the pending ticket. Runs as one
-        // transaction on a replica set or single node.
-        if (await supportsTransactions()) {
-            session = await mongoose.startSession();
-            session.startTransaction();
-        }
-
-        // Validate the event first: a draft or cancelled event must never sell,
-        // and the event-level sales window gates every tier.
         const now = new Date();
-        const eventQuery = FoodFestEvent.findOne({
-            _id: eventId,
-            status: { $in: ['published', 'live'] }
-        });
-        if (session) eventQuery.session(session);
-        const event = await eventQuery;
-        if (!event) {
-            if (session) await session.abortTransaction();
-            return res.status(404).json({
-                success: false,
-                message: "Event not found or not open for ticket sales"
+
+        // Phase 1: reserve inventory + create the pending ticket. Runs as one
+        // transaction on a replica set or single node. Early returns here commit
+        // an empty transaction (nothing was written yet).
+        const purchase = await runWithTransaction(async (session) => {
+            // Validate the event first: a draft or cancelled event must never sell,
+            // and the event-level sales window gates every tier.
+            const eventQuery = FoodFestEvent.findOne({
+                _id: eventId,
+                status: { $in: ['published', 'live'] }
             });
-        }
-
-        if (now < event.salesStart || now > event.salesEnd) {
-            if (session) await session.abortTransaction();
-            return res.status(400).json({ success: false, message: "Tickets are not currently on sale" });
-        }
-
-        // Atomic reserve: the tier must be active, inside its own window, and
-        // have capacity. The $expr guard is what prevents overselling the last seat.
-        const tier = await FoodFestTier.findOneAndUpdate(
-            {
-                _id: tierId,
-                eventId,
-                active: true,
-                $expr: { $lt: [{ $add: ['$sold', '$reserved'] }, '$quantity'] },
-                $and: [
-                    { $or: [{ salesStart: null }, { salesStart: { $lte: now } }] },
-                    { $or: [{ salesEnd: null }, { salesEnd: { $gte: now } }] }
-                ]
-            },
-            { $inc: { reserved: 1 } },
-            { session, new: true }
-        );
-
-        if (!tier) {
-            if (session) await session.abortTransaction();
-            return res.status(409).json({ success: false, message: "Ticket tier is sold out or unavailable" });
-        }
-
-        // Create ticket in pending_payment status. Array input resolves to an
-        // array of docs — `await Model.create([...])[0]` indexes the *promise*
-        // (member access binds tighter than await) and silently yields
-        // undefined, which then crashed the handler below.
-        const [ticket] = await FoodFestTicket.create([
-            {
-                eventId,
-                tierId,
-                user: userId,
-                status: 'pending_payment',
-                priceAtPurchase: tier.price,
-                currency: tier.currency
+            if (session) eventQuery.session(session);
+            const event = await eventQuery;
+            if (!event) {
+                return {
+                    status: 404,
+                    message: "Event not found or not open for ticket sales"
+                };
             }
-        ], { session });
 
-        if (session) {
-            await session.commitTransaction();
-            session.endSession();
-            session = null;
+            if (now < event.salesStart || now > event.salesEnd) {
+                return { status: 400, message: "Tickets are not currently on sale" };
+            }
+
+            // Atomic reserve: the tier must be active, inside its own window, and
+            // have capacity. The $expr guard is what prevents overselling the last seat.
+            const tier = await FoodFestTier.findOneAndUpdate(
+                {
+                    _id: tierId,
+                    eventId,
+                    active: true,
+                    $expr: { $lt: [{ $add: ['$sold', '$reserved'] }, '$quantity'] },
+                    $and: [
+                        { $or: [{ salesStart: null }, { salesStart: { $lte: now } }] },
+                        { $or: [{ salesEnd: null }, { salesEnd: { $gte: now } }] }
+                    ]
+                },
+                { $inc: { reserved: 1 } },
+                { session, new: true }
+            );
+
+            if (!tier) {
+                return { status: 409, message: "Ticket tier is sold out or unavailable" };
+            }
+
+            // Create ticket in pending_payment status. Array input resolves to an
+            // array of docs — `await Model.create([...])[0]` indexes the *promise*
+            // (member access binds tighter than await) and silently yields
+            // undefined, which then crashed the handler below.
+            const [ticket] = await FoodFestTicket.create([
+                {
+                    eventId,
+                    tierId,
+                    user: userId,
+                    status: 'pending_payment',
+                    priceAtPurchase: tier.price,
+                    currency: tier.currency
+                }
+            ], { session });
+
+            return { ticket, tier };
+        });
+
+        if (purchase.status) {
+            return res.status(purchase.status).json({ success: false, message: purchase.message });
         }
+
+        const { ticket, tier } = purchase;
 
         let razorpayOrder;
         try {
@@ -178,10 +175,7 @@ export const purchaseTicket = async (req, res) => {
             keyId: paymentService.getKeyId()
         });
     } catch (error) {
-        if (session) await session.abortTransaction().catch(() => {});
         serverFail(res, error, "Could not start the ticket purchase");
-    } finally {
-        if (session) session.endSession();
     }
 };
 

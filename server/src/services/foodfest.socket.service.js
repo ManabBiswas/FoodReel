@@ -29,6 +29,28 @@ export const canJoinEventRoom = async ({ user, eventId }) => {
     }));
 };
 
+/** Resolve a session id to its account, in the same order the HTTP plane tries. */
+const loadAccount = async (id) => {
+    const user = await userModel.findById(id).select('isBlocked tokenVersion');
+    if (user) return { account: user, type: 'user' };
+    const partner = await foodPartnerModel.findById(id).select('isBlocked tokenVersion');
+    if (partner) return { account: partner, type: 'partner' };
+    const admin = await adminModel.findById(id).select('isActive tokenVersion');
+    if (admin) return { account: admin, type: 'admin' };
+    return null;
+};
+
+/** Mirror the session checks in the HTTP middlewares; null means still valid. */
+const sessionProblem = ({ account, type }, tokenVersion = 0) => {
+    if (type === 'admin') {
+        if (account.isActive === false) return 'Account deactivated';
+    } else if (account.isBlocked) {
+        return 'Account blocked';
+    }
+    if (tokenVersion !== (account.tokenVersion ?? 0)) return 'Session expired';
+    return null;
+};
+
 export const initSocketIO = (httpServer) => {
     io = new Server(httpServer, {
         cors: {
@@ -48,30 +70,13 @@ export const initSocketIO = (httpServer) => {
             // Reset tokens are not sessions (see isLoggedin middleware).
             if (!decoded?.id || decoded.purpose === 'reset') return next(new Error("Invalid token"));
 
-            const user = await userModel.findById(decoded.id).select('isBlocked tokenVersion');
-            if (user) {
-                if (user.isBlocked) return next(new Error("Account blocked"));
-         // Mirror isLoggedin: a token revoked by a password change must not keep a live socket.
-                if ((decoded.tv ?? 0) !== (user.tokenVersion ?? 0)) return next(new Error("Session expired"));
-                socket.user = { id: decoded.id, type: 'user' };
-                return next();
-            }
-            const partner = await foodPartnerModel.findById(decoded.id).select('isBlocked tokenVersion');
-            if (partner) {
-                if (partner.isBlocked) return next(new Error("Account blocked"));
-                if ((decoded.tv ?? 0) !== (partner.tokenVersion ?? 0)) return next(new Error("Session expired"));
-                socket.user = { id: decoded.id, type: 'partner' };
-                return next();
-            }
-            const admin = await adminModel.findById(decoded.id).select('isActive tokenVersion');
-            if (admin) {
-                // Mirror the HTTP plane: a deactivated admin keeps no live socket.
-                if (admin.isActive === false) return next(new Error("Account deactivated"));
-                if ((decoded.tv ?? 0) !== (admin.tokenVersion ?? 0)) return next(new Error("Session expired"));
-                socket.user = { id: decoded.id, type: 'admin' };
-                return next();
-            }
-            next(new Error("Account not found"));
+            const found = await loadAccount(decoded.id);
+            if (!found) return next(new Error("Account not found"));
+            const problem = sessionProblem(found, decoded.tv ?? 0);
+            if (problem) return next(new Error(problem));
+
+            socket.user = { id: decoded.id, type: found.type, tv: decoded.tv ?? 0 };
+            return next();
         } catch (err) {
             next(new Error("Invalid token"));
         }
@@ -82,6 +87,15 @@ export const initSocketIO = (httpServer) => {
 
         socket.on('joinEvent', async (eventId) => {
             try {
+                // The handshake proved identity once; a block or password change
+                // after connect must still stop new room subscriptions.
+                const found = await loadAccount(socket.user.id);
+                const problem = found ? sessionProblem(found, socket.user.tv) : 'Account not found';
+                if (problem) {
+                    socket.emit('event:error', { message: problem });
+                    return;
+                }
+
                 if (!(await canJoinEventRoom({ user: socket.user, eventId }))) {
                     socket.emit('event:error', { message: 'You cannot join this event room' });
                     return;
@@ -126,12 +140,4 @@ export const emitTicketSold = (eventId, data) => {
     if (io) io.to(`event:${eventId}`).emit('ticket.sold', data);
 };
 
-export const emitCheckIn = (eventId, data) => {
-    if (io) io.to(`event:${eventId}`).emit('checkin.admitted', data);
-};
-
-export const emitOrderPlaced = (eventId, data) => {
-    if (io) io.to(`event:${eventId}`).emit('order.placed', data);
-};
-
-// Each emitter represents a different domain event in your FoodFest system — zone management, ticketing, check‑ins, or food orders. They all broadcast to the same event room, but with distinct event names so clients can react appropriately.
+// Each emitter represents a different domain event in your FoodFest system — zone management, ticketing, or food orders. They all broadcast to the same event room, but with distinct event names so clients can react appropriately.

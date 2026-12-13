@@ -171,7 +171,7 @@ test('a zone-full abort never overwrites a later admission', () => {
     const start = src.indexOf('if (!updatedZone)');
     assert.ok(start > -1, 'the zone-full branch must exist');
     const block = src.slice(start, start + 1400);
-    assert.match(block, /if \(session\) \{/, 'the transaction path must not write the ticket again');
+    assert.match(block, /if \(!session\) \{/, 'the transaction path must not write the ticket again');
     assert.match(
         block,
         /findOneAndUpdate\(\s*\{ _id: ticketId, status: 'used', checkedInZoneId: zoneId \}/,
@@ -216,7 +216,7 @@ test('the socket handshake selects tokenVersion for users', () => {
 
 test('the socket handshake selects tokenVersion for every principal', () => {
     const src = read('src/services/foodfest.socket.service.js');
-    const selects = [...src.matchAll(/findById\(decoded\.id\)\.select\(([^)]*)\)/g)]
+    const selects = [...src.matchAll(/findById\(id\)\.select\(([^)]*)\)/g)]
         .map((m) => m[1]);
     assert.equal(selects.length, 3, 'user, partner and admin lookups must all select it');
     for (const fields of selects) {
@@ -254,10 +254,16 @@ test('checkout releases the zone seat atomically', () => {
     const src = read('src/controllers/foodfest/scan.gate.controller.js');
     const start = src.indexOf('export const checkoutTicket');
     assert.ok(start > -1, 'checkoutTicket must exist');
-    const block = src.slice(start, start + 3200);
-    assert.match(block, /startSession\(/, 'ticket release and zone decrement must share a transaction');
+    const block = src.slice(start, start + 3600);
+    assert.match(block, /runWithTransaction\(/, 'ticket release and zone decrement must share a transaction');
     assert.match(block, /currentCount: \{ \$gt: 0 \}/, 'the decrement must be floored at zero');
     assert.match(block, /\$set: \{ checkedOutAt/, 'the ticket update must use atomic operators');
+});
+
+test('gate routes are rate-limited per admin after auth', () => {
+    const src = read('src/routes/foodfest/gate.routes.js');
+    assert.match(src, /router\.post\('\/scan', isAdmin, adminRateLimiter, scanTicket\)/);
+    assert.match(src, /router\.post\('\/checkout', isAdmin, adminRateLimiter, checkoutTicket\)/);
 });
 
 test('FoodFest admin routes have a dedicated rate limiter', () => {

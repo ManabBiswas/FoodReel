@@ -2,7 +2,6 @@ import Advertisement from '../models/advertisement.model.js'
 import { serverError } from '../utils/apiError.js'
 import storageService from '../services/storage.service.js'
 import couponService from '../services/coupon.service.js'
-import { v4 as uuid } from 'uuid'
 
 export const createAdvertisement = async (req, res) => {
   try {
