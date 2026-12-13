@@ -4,7 +4,7 @@ const AdminGlobalStyles = () => {
   useEffect(() => {
     const style = document.createElement('style')
     style.textContent = `
-  // Warm editorial theme — mirrors src/index.css tokens (brand palette).
+      /* Warm editorial theme — mirrors src/index.css tokens (brand palette). */
       :root {
         --bg: #f8f7f5;
         --surface: #ffffff;
@@ -314,6 +314,7 @@ const AdminGlobalStyles = () => {
       @media (max-width: 1023px) {
         .admin-sidebar { transform: translateX(-102%); }
         .admin-sidebar.open { transform: translateX(0); }
+        .mobile-toggle { display: flex !important; }
       }
       @media (max-width: 768px) {
         .header-bar { padding: 12px 16px; }

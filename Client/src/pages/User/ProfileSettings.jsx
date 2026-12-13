@@ -517,7 +517,7 @@ const ProfileSettings = () => {
   }
 
   return (
-    <div className="min-h-screen text-[#fffcef]" style={{ background: '#f7f2e8' }}>
+    <div className="min-h-screen text-[var(--color-text-base)]" style={{ background: '#f7f2e8' }}>
       <Navbar />
       <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
         {/* Header */}

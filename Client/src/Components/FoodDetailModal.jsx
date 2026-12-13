@@ -33,6 +33,7 @@ const FoodDetailModal = ({ food, onClose, partnerData: partnerDataProp }) => {
   const { addToCart } = useCart()
   const videoRef = useRef(null)
   const closeButtonRef = useRef(null)
+  const initialLikedRef = useRef(Boolean(food?.isLiked))
 
   const isAdvertisement = food?.postType === 'advertisement' || food?._type === 'advertisement'
   const isUnavailable = !isAdvertisement && food?.isAvailable === false
@@ -70,6 +71,7 @@ const FoodDetailModal = ({ food, onClose, partnerData: partnerDataProp }) => {
 
   // Reset per-item state when a different card opens in the same modal.
   useEffect(() => {
+    initialLikedRef.current = Boolean(food?.isLiked)
     setIsLiked(Boolean(food?.isLiked))
     setIsSaved(Boolean(food?.isSaved))
     setIsPlaying(false)
@@ -538,7 +540,7 @@ const FoodDetailModal = ({ food, onClose, partnerData: partnerDataProp }) => {
               </div>
 
               <div className="text-sm font-semibold text-gray-700">
-                {(food.likeCount || 0) + (isLiked ? 1 : 0)} likes
+                {Math.max(0, (food.likeCount || 0) + (isLiked ? 1 : 0) - (initialLikedRef.current ? 1 : 0))} likes
               </div>
 
               <div className="space-y-2 border-t pt-2">

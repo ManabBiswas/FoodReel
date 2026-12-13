@@ -134,6 +134,7 @@ const Checkout = () => {
     if (!userEmail && !userFirstName && !userLastName && !userMobile) return
     const profileName = [userFirstName, userLastName].filter(Boolean).join(' ').trim()
     setDeliveryInfo(prev => ({
+      ...prev,
       email: prev.email || userEmail || '',
       fullName: prev.fullName || profileName,
       phone: prev.phone || userMobile || ''
@@ -277,7 +278,7 @@ const Checkout = () => {
       // Configure Razorpay options
       const options = {
         key: keyId,
-        amount: amount * 100, // Convert to paise
+        amount: Math.round(amount * 100), // Convert to paise
         currency: 'INR',
         name: 'FoodReel',
         description: 'Order Payment',

@@ -69,16 +69,17 @@ export const useLiveQuery = ({
     /* Manual refresh always runs, even while the tab is hidden or paused. */
     const refresh = useCallback(() => run({ isManual: true }), [run])
 
-    /* Schedule the next poll. */
+    /* Schedule the next poll. `backoff.current` equals `intervalMs` after any
+       success and doubles after each failure, so reading it avoids a stale
+       `error` closure inside the mount effect. */
     const schedule = useCallback(() => {
         clear()
         if (!enabled) return
-        const delay = error ? backoff.current : intervalMs
         timer.current = setTimeout(async () => {
             await run()
             schedule()
-        }, delay)
-    }, [enabled, error, intervalMs, run])
+        }, backoff.current)
+    }, [enabled, run])
 
     /* Initial load + rescheduling whenever inputs change. */
     useEffect(() => {
