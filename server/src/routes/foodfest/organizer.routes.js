@@ -13,6 +13,7 @@ import {
     deleteMyZone,
     listMyEventTickets,
     getMyEventSummary,
+    getMyEventEscrow,
     publishMyEvent,
     goLiveMyEvent,
     completeMyEvent,
@@ -25,8 +26,12 @@ import {
     deleteMyStallPosition
 } from '../../controllers/foodfest/organizer.controller.js';
 import isLoggedin from '../../middlewares/isLoggedin.js';
+import { validateParams, isObjectId } from '../../utils/validate.js';
 
 const router = express.Router();
+
+// Malformed ids would otherwise reach Mongoose and surface as a 500 CastError.
+const eventIdParams = validateParams({ eventId: { check: isObjectId, message: 'eventId must be a valid id' } });
 
 // Every organizer route requires a logged-in user. Ownership and the
 // admin-granted organizerAccess flag are enforced in the controller.
@@ -37,6 +42,7 @@ router.get('/events', listMyEvents);
 router.get('/events/:eventId', getMyEvent);
 router.put('/events/:eventId', updateMyEvent);
 router.get('/events/:eventId/summary', getMyEventSummary);
+router.get('/events/:eventId/escrow', eventIdParams, getMyEventEscrow);
 
 // Ticket tiers (ticket issuance)
 router.get('/events/:eventId/tiers', listMyTiers);

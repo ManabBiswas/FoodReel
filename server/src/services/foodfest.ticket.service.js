@@ -9,6 +9,7 @@ import { toPaise } from "./payment.verification.js";
 import { expireTicketAndReleaseSeat } from "./foodfest.seat.service.js";
 import { supportsTransactions } from "./transactionSupport.js";
 import { emitTicketSold } from "./foodfest.socket.service.js";
+import { ensureTicketCredit, ensureTicketRefund } from "./foodfest.escrow.service.js";
 
 /**
  * Turn a paid FoodFest ticket into a valid one.
@@ -132,6 +133,7 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
             // DIFFERENT payment id, which is a second capture on this gateway
             // order: refund that extra money, keep the ticket as it stands.
             if (existing.status === "valid" || existing.status === "used") {
+                await ensureTicketCredit(existing);
                 const settledId = existing.paymentDetails?.razorpayPaymentId;
                 if (paymentId && settledId && paymentId !== settledId) {
                     const dup = await refundDuplicateTicketCapture(
@@ -241,7 +243,10 @@ export const finalizeTicketPayment = async (razorpayOrderId, paymentId, signatur
 
         if (ownsTxn) await tx.commitTransaction();
 
-        // 4. Confirmation email is non-blocking and OUTSIDE the transaction
+        // 4. Escrow accrual: the organizer is owed this captured amount.
+        await ensureTicketCredit(ticket);
+
+        // 5. Confirmation email is non-blocking and OUTSIDE the transaction
         sendTicketConfirmation(ticket, event, qr.qrImageUrl);
 
         // Live inventory push, same non-blocking treatment as the email: a failed socket write must never turn a paid ticket into an error.
@@ -308,6 +313,9 @@ const releaseRefundClaim = (ticket) =>
 
 const recordRefund = async (ticket, refundId) => {
     try {
+        // Financial audit first. If this write fails the ticket stays in its
+        // refund state, so the next sweep retries the idempotent debit.
+        await ensureTicketRefund(ticket, refundId);
         await FoodFestTicket.updateOne(
             { _id: ticket._id, status: ticket.status },
             {

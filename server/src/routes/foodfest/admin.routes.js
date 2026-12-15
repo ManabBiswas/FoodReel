@@ -2,6 +2,7 @@ import express from 'express';
 import {
     createEvent,
     getEvent,
+    getEventEscrow,
     listEvents,
     listZones,
     listTiers,
@@ -50,6 +51,7 @@ router.use(adminRateLimiter);
 router.post('/events', isAdmin, createEvent);
 router.get('/events', isAdmin, listEvents);
 router.get('/events/:eventId', isAdmin, eventIdParams, getEvent);
+router.get('/events/:eventId/escrow', isAdmin, eventIdParams, getEventEscrow);
 router.put('/events/:eventId', isAdmin, eventIdParams, updateEvent);
 router.delete('/events/:eventId', isAdmin, eventIdParams, deleteEvent);
 

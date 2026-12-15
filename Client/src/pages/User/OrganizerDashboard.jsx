@@ -694,6 +694,18 @@ const OrganizerDashboard = () => {
                                 <dt style={{ color: 'var(--color-text-muted)' }}>Reserved seats</dt>
                                 <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>{summary.reserved ?? 0}</dd>
                               </div>
+                              <div className="flex justify-between gap-3">
+                                <dt style={{ color: 'var(--color-text-muted)' }}>Held in escrow</dt>
+                                <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>
+                                  ₹{((summary.escrow?.heldPaise ?? 0) / 100).toLocaleString('en-IN')}
+                                </dd>
+                              </div>
+                              <div className="flex justify-between gap-3">
+                                <dt style={{ color: 'var(--color-text-muted)' }}>Releasable</dt>
+                                <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>
+                                  ₹{((summary.escrow?.releasablePaise ?? 0) / 100).toLocaleString('en-IN')}
+                                </dd>
+                              </div>
                             </dl>
                           </div>
 

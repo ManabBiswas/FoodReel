@@ -2,6 +2,7 @@ import FoodFestStallApplication from "../models/FoodFestStallApplication.model.j
 import FoodFestEvent from "../models/FoodFestEvent.model.js";
 import paymentService from "./payment.service.js";
 import { toPaise } from "./payment.verification.js";
+import { ensureStallCredit, ensureStallRefund } from "./foodfest.escrow.service.js";
 
 /**
  * Paid stall bids (Phase 1a).
@@ -132,7 +133,10 @@ export const finalizeStallPayment = async (razorpayOrderId, paymentId, signature
         },
         { new: true }
     );
-    if (claimed) return { success: true, application: claimed };
+    if (claimed) {
+        await ensureStallCredit(claimed);
+        return { success: true, application: claimed };
+    }
 
     const existing = await FoodFestStallApplication.findOne({
         'paymentDetails.razorpayOrderId': razorpayOrderId
@@ -146,6 +150,9 @@ export const finalizeStallPayment = async (razorpayOrderId, paymentId, signature
     // refunded). A DIFFERENT payment id is a second capture on the same
     // gateway order: refund that extra money, keep the settled state.
     if (existing.status === 'approved' || existing.status === 'refund_pending' || existing.status === 'refunded') {
+        // Heal a credit missed by a crash between approval and the ledger
+        // write; idempotent on every replay.
+        await ensureStallCredit(existing);
         const settledId = existing.paymentDetails?.razorpayPaymentId;
         if (paymentId && settledId && paymentId !== settledId) {
             const dup = await refundDuplicateStallCapture(existing, paymentId, capturedAmount);
@@ -207,6 +214,9 @@ const releaseRefundClaim = (application) =>
 
 const recordStallRefund = async (application, refundId) => {
     try {
+        // Financial audit first; a failure leaves the refund queued so the
+        // next sweep retries this idempotent debit.
+        await ensureStallRefund(application, refundId);
         await FoodFestStallApplication.updateOne(
             { _id: application._id, status: application.status },
             {

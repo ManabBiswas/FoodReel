@@ -10,6 +10,7 @@ import userModel from "../../models/user.Model.js";
 import { serverFail } from "../../utils/apiError.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
 import { cancelEventAndQueueRefunds, expireEventPaymentHolds } from "../../services/foodfest.cancellation.service.js";
+import { getEventEscrow } from "../../services/foodfest.escrow.service.js";
 
 const EVENT_UPDATABLE = [
     'name',
@@ -80,8 +81,11 @@ const findOwnedZone = async (userId, zoneId) => {
     return { zone, event: access.event };
 };
 
-const summarizeEvent = async (eventId) => {
-    const [rows, tiers] = await Promise.all([
+const isEventOrganizer = (event, userId) => String(event.organizer) === String(userId);
+
+const summarizeEvent = async (event, { includeEscrow = true } = {}) => {
+    const eventId = event._id || event;
+    const [rows, tiers, escrow] = await Promise.all([
         FoodFestTicket.aggregate([
             { $match: { eventId: new mongoose.Types.ObjectId(eventId) } },
             {
@@ -92,7 +96,8 @@ const summarizeEvent = async (eventId) => {
                 }
             }
         ]),
-        FoodFestTier.find({ eventId }).select('quantity sold reserved')
+        FoodFestTier.find({ eventId }).select('quantity sold reserved'),
+        includeEscrow ? getEventEscrow(event) : null
     ]);
 
     const byStatus = {};
@@ -113,7 +118,8 @@ const summarizeEvent = async (eventId) => {
         checkedIn: byStatus.used || 0,
         capacity: tiers.reduce((sum, tier) => sum + tier.quantity, 0),
         sold: tiers.reduce((sum, tier) => sum + tier.sold, 0),
-        reserved: tiers.reduce((sum, tier) => sum + tier.reserved, 0)
+        reserved: tiers.reduce((sum, tier) => sum + tier.reserved, 0),
+        ...(includeEscrow ? { escrow } : {})
     };
 };
 
@@ -163,7 +169,7 @@ export const getMyEvent = async (req, res) => {
         const [tiers, zones, summary] = await Promise.all([
             FoodFestTier.find({ eventId: event._id }).sort({ price: 1 }),
             FoodFestZone.find({ eventId: event._id }).sort({ name: 1 }),
-            summarizeEvent(event._id)
+            summarizeEvent(event, { includeEscrow: isEventOrganizer(event, req.user._id) })
         ]);
 
         res.status(200).json({ success: true, event, tiers, zones, summary });
@@ -528,8 +534,28 @@ export const getMyEventSummary = async (req, res) => {
             return res.status(access.status).json({ success: false, message: access.message });
         }
 
-        const summary = await summarizeEvent(access.event._id);
+        const summary = await summarizeEvent(access.event, {
+            includeEscrow: isEventOrganizer(access.event, req.user._id)
+        });
         res.status(200).json({ success: true, summary });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// GET /api/foodfest/organizer/events/:eventId/escrow
+export const getMyEventEscrow = async (req, res) => {
+    try {
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+        if (!isEventOrganizer(access.event, req.user._id)) {
+            return res.status(403).json({ success: false, message: "Only the event organizer can view escrow" });
+        }
+
+        const escrow = await getEventEscrow(access.event, { includeEntries: true });
+        res.status(200).json({ success: true, escrow });
     } catch (error) {
         serverFail(res, error);
     }

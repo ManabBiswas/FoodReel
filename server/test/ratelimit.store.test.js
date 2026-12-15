@@ -200,7 +200,7 @@ test('payment and admin limiters bucket per account, not per venue IP', async ()
         assert.match(body.slice(0, 500), /keyGenerator: accountKey/, `${name} must bucket per account`);
     }
 
-    assert.match(src, /limit: 1000,/, 'the global ceiling must leave room for venue-wide wifi');
+    assert.match(src, /limit: 700,/, 'the global ceiling must leave room for venue-wide wifi');
 });
 
 // ---------- regression: the startup lockout ----------

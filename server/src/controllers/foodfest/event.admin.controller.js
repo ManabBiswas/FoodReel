@@ -7,8 +7,10 @@ import FoodFestCheckIn from "../../models/FoodFestCheckIn.model.js";
 import FoodFestStallApplication from "../../models/FoodFestStallApplication.model.js";
 import FoodFestStallReview from "../../models/FoodFestStallReview.model.js";
 import EventProposal from "../../models/EventProposal.model.js";
+import FoodFestEscrowEntry from "../../models/FoodFestEscrowEntry.model.js";
 import { validateEventWindow } from "../../utils/eventDates.js";
 import { cancelEventAndQueueRefunds, expireEventPaymentHolds } from "../../services/foodfest.cancellation.service.js";
+import { getEventEscrow as readEventEscrow } from "../../services/foodfest.escrow.service.js";
 import mongoose from "mongoose";
 
 const EVENT_UPDATABLE = ['name', 'description', 'venue', 'startTime', 'endTime', 'salesStart', 'salesEnd', 'bannerImage'];
@@ -75,6 +77,19 @@ export const getEvent = async (req, res) => {
             return res.status(404).json({ success: false, message: "Event not found" });
         }
         res.status(200).json({ success: true, event });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// GET /api/foodfest/admin/events/:eventId/escrow
+export const getEventEscrow = async (req, res) => {
+    try {
+        const event = await FoodFestEvent.findById(req.params.eventId);
+        if (!event) return res.status(404).json({ success: false, message: "Event not found" });
+
+        const escrow = await readEventEscrow(event, { includeEntries: true });
+        res.status(200).json({ success: true, escrow });
     } catch (error) {
         serverFail(res, error);
     }
@@ -181,6 +196,15 @@ export const deleteEvent = async (req, res) => {
             return res.status(409).json({
                 success: false,
                 message: `Cannot delete: ${paidStalls} paid stall(s) are outstanding. Cancel the event to refund them first.`
+            });
+        }
+
+        // Ledger rows are the financial audit trail: deleting the event would
+        // orphan every credit/refund recorded against it.
+        if (await FoodFestEscrowEntry.exists({ eventId })) {
+            return res.status(409).json({
+                success: false,
+                message: "Cannot delete: this event has escrow ledger entries. Cancel the event instead so the financial audit trail is kept."
             });
         }
 
