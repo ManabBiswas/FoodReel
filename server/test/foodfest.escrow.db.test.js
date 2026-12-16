@@ -173,10 +173,44 @@ test('a finalised ticket credits the organizer in captured paise, once', needsDb
     assert.equal(String(entries[0].organizer), String(event.organizer));
     assert.equal(entries[0].organizerType, 'user');
 
-    // A webhook/verify replay must heal, not double count.
+    // A webhook/verify replay must not double count.
     const second = await finalizeTicketPayment(orderId, 'pay_ticket_1', 'sig');
     assert.equal(second.success, true);
     assert.equal(second.alreadyFinalised, true);
+    assert.equal(await FoodFestEscrowEntry.countDocuments({ eventId: event._id }), 1);
+
+    // If the ledger row went missing, the next replay heals it.
+    await FoodFestEscrowEntry.deleteMany({ eventId: event._id });
+    assert.equal(await FoodFestEscrowEntry.countDocuments({ eventId: event._id }), 0);
+    const healed = await finalizeTicketPayment(orderId, 'pay_ticket_1', 'sig');
+    assert.equal(healed.success, true);
+    assert.equal(healed.alreadyFinalised, true);
+    assert.equal(await FoodFestEscrowEntry.countDocuments({ eventId: event._id }), 1);
+});
+
+test('a failed escrow credit throws so the webhook retries, then replay heals', needsDb, async () => {
+    const event = await makeEvent();
+    const tier = await makeTier(event._id);
+    const ticket = await makeTicket(event._id, { tierId: tier._id });
+    const orderId = ticket.paymentDetails.razorpayOrderId;
+    const originalUpdateOne = FoodFestEscrowEntry.updateOne;
+
+    FoodFestEscrowEntry.updateOne = async () => {
+        throw new Error('escrow write timeout');
+    };
+    try {
+        await assert.rejects(
+            () => finalizeTicketPayment(orderId, 'pay_retry', 'sig'),
+            /escrow write timeout/
+        );
+    } finally {
+        FoodFestEscrowEntry.updateOne = originalUpdateOne;
+    }
+
+    assert.equal(await FoodFestEscrowEntry.countDocuments({ eventId: event._id }), 0);
+    const replay = await finalizeTicketPayment(orderId, 'pay_retry', 'sig');
+    assert.equal(replay.success, true);
+    assert.equal(replay.alreadyFinalised, true);
     assert.equal(await FoodFestEscrowEntry.countDocuments({ eventId: event._id }), 1);
 });
 
@@ -361,6 +395,28 @@ test('the organizer summary carries the escrow totals', needsDb, async () => {
     assert.equal(payload.summary.escrow.releasablePaise, 0);
 });
 
+test('co-organizers cannot read the escrow ledger or summary totals', needsDb, async () => {
+    const coOrganizerId = new mongoose.Types.ObjectId();
+    const event = await makeEvent({ coOrganizers: [coOrganizerId] });
+    const tier = await makeTier(event._id);
+    const ticket = await makeTicket(event._id, { tierId: tier._id });
+    await finalizeTicketPayment(ticket.paymentDetails.razorpayOrderId, 'pay_coorg', 'sig');
+
+    const denied = await call(organizer.getMyEventEscrow, {
+        user: { _id: coOrganizerId },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(denied.statusCode, 403);
+    assert.equal(denied.payload.success, false);
+
+    const summary = await call(organizer.getMyEventSummary, {
+        user: { _id: coOrganizerId },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(summary.statusCode, 200);
+    assert.equal(summary.payload.summary.escrow, undefined);
+});
+
 test('both escrow endpoints validate the event id and expose entries', needsDb, async () => {
     const event = await makeEvent();
     const tier = await makeTier(event._id);
@@ -400,21 +456,41 @@ test('deleteEvent refuses to orphan escrow ledger rows', needsDb, async () => {
     assert.equal(await FoodFestEscrowEntry.countDocuments({ eventId: event._id }), 1);
 });
 
-test('the escrow routes mount event id validation', async () => {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const { fileURLToPath } = await import('node:url');
-    const routeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/routes/foodfest');
+test('both escrow routes reject a malformed event id with 400', async () => {
+    const organizerRouter = (await import('../src/routes/foodfest/organizer.routes.js')).default;
+    const adminRouter = (await import('../src/routes/foodfest/admin.routes.js')).default;
+    const isLoggedin = (await import('../src/middlewares/isLoggedin.js')).default;
+    const isAdmin = (await import('../src/middlewares/isAdmin.js')).default;
 
-    const organizerRoutes = fs.readFileSync(path.join(routeDir, 'organizer.routes.js'), 'utf8');
-    assert.match(
-        organizerRoutes,
-        /router\.get\('\/events\/:eventId\/escrow', eventIdParams, getMyEventEscrow\)/
-    );
+    const runIdValidation = async (router, authMiddleware) => {
+        const layer = router.stack.find((item) => item.route?.path === '/events/:eventId/escrow');
+        assert.ok(layer, 'escrow route is not mounted');
+        const handlers = layer.route.stack
+            .map((item) => item.handle)
+            .filter((handle) => handle !== authMiddleware);
 
-    const adminRoutes = fs.readFileSync(path.join(routeDir, 'admin.routes.js'), 'utf8');
-    assert.match(
-        adminRoutes,
-        /router\.get\('\/events\/:eventId\/escrow', isAdmin, eventIdParams, getEventEscrow\)/
-    );
+        let statusCode = 200;
+        let payload;
+        const req = { params: { eventId: 'x' }, query: {}, body: {} };
+        const res = {
+            status(code) { statusCode = code; return this; },
+            json(value) { payload = value; return this; }
+        };
+        const step = async (index) => {
+            if (index >= handlers.length) return;
+            let nextCalled = false;
+            await handlers[index](req, res, () => { nextCalled = true; });
+            if (nextCalled) await step(index + 1);
+        };
+        await step(0);
+        return { statusCode, payload };
+    };
+
+    const organizerBad = await runIdValidation(organizerRouter, isLoggedin);
+    assert.equal(organizerBad.statusCode, 400);
+    assert.match(organizerBad.payload.error, /eventId/);
+
+    const adminBad = await runIdValidation(adminRouter, isAdmin);
+    assert.equal(adminBad.statusCode, 400);
+    assert.match(adminBad.payload.error, /eventId/);
 });
