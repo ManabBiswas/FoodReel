@@ -41,7 +41,12 @@ router.post('/tickets/purchase', isLoggedin, validateBody({
 
 // POST /api/foodfest/tickets/verify - for verifying a ticket
 // A ticket is not an order, so it needs its own verification endpoint.
-router.post('/tickets/verify', isLoggedin, rateLimiter, verifyTicketPayment);
+router.post('/tickets/verify', isLoggedin, rateLimiter, validateBody({
+    razorpay_order_id: { check: (v) => isNonEmptyString(v, 256), message: 'razorpay_order_id is required' },
+    razorpay_payment_id: { check: (v) => isNonEmptyString(v, 256), message: 'razorpay_payment_id is required' },
+    razorpay_signature: { check: (v) => isNonEmptyString(v, 512), message: 'razorpay_signature is required' },
+    ticketId: { check: isObjectId, message: 'ticketId must be a valid id' }
+}), verifyTicketPayment);
 
 // GET /api/foodfest/my-tickets - for a user's getMyTickets
 router.get('/my-tickets', isLoggedin, getMyTickets);

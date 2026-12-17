@@ -513,3 +513,12 @@ test('auth cookies are Secure in production even without a cross-site URL', () =
     const src = read('src/utils/cookies.js');
     assert.match(src, /secure:\s*crossSite\s*\|\|\s*process\.env\.NODE_ENV === 'production'/);
 });
+
+test('POST /api/foodfest/tickets/verify validates ticketId before Mongoose', () => {
+    const src = read('src/routes/foodfest/user.routes.js');
+    const start = src.indexOf("router.post('/tickets/verify'");
+    assert.ok(start > -1, 'verify route must exist');
+    const route = src.slice(start, src.indexOf('verifyTicketPayment', start));
+    assert.match(route, /validateBody\(\{/);
+    assert.match(route, /ticketId:\s*\{\s*check:\s*isObjectId/);
+});
