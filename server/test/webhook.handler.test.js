@@ -150,7 +150,7 @@ describe('payment.failed — must never cancel a paid order', () => {
         assert.equal(result.action, ACTION.IGNORE);
     });
 
-    test('applies a failure to a genuinely unpaid order', () => {
+    test('a failed attempt marks the payment failed but leaves the order payable', () => {
         const result = decideWebhookAction({
             event: 'payment.failed',
             entity: { id: 'pay_ABC', order_id: 'order_ABC', status: 'failed' },
@@ -158,7 +158,7 @@ describe('payment.failed — must never cancel a paid order', () => {
         });
         assert.equal(result.action, ACTION.APPLY);
         assert.equal(result.changes.paymentStatus, 'failed');
-        assert.equal(result.changes.orderStatus, 'cancelled');
+        assert.equal(result.changes.orderStatus, undefined, 'a card retry must still be able to settle the order');
     });
 
     test('ignores a failure already recorded (duplicate delivery)', () => {

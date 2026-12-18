@@ -138,7 +138,7 @@ const decidePaymentFailed = (entity, order) => {
     }
 
     return apply(
-        { paymentStatus: 'failed', orderStatus: 'cancelled' },
+        { paymentStatus: 'failed' },
         { note: `Payment failed via webhook: ${entity?.error_description || 'Unknown error'}` }
     );
 };

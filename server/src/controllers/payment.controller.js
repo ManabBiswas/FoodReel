@@ -683,23 +683,28 @@ export const razorpayWebhook = async (req, res) => {
 
         case ACTION.REJECT: {
             // The capture is HMAC-authentic and money really moved, so hand it
-            // back instead of only logging. Two shapes:
-            //  - we never recorded this capture (cancelled order, verify never
-            //    ran): record it, then run the standard guarded refund;
+            // back instead of only logging. Three shapes:
             //  - a second payment against an order already settled by another:
-            //    refund THAT payment — never the one that settled the order.
+            //    refund THAT payment — never the one that settled the order;
+            //  - a capture on a cancelled order that we never recorded: record
+            //    it on the order, then run the standard guarded refund;
+            //  - any other rejected capture (wrong amount/order/method or order
+            //    already in progress): refund it directly without touching the
+            //    order's payment state.
             // If the hand-back itself fails transiently we flip the ledger
             // outcome to `error` and answer 503 below, so Razorpay redelivers
             // instead of the money stranding on a 200.
             let refundRetryable = false;
+            const isCaptureEvent = event === 'payment.captured' || event === 'order.paid';
             if (
                 order &&
-                (decision.code === 'ORDER_CANCELLED' || decision.code === 'DUPLICATE_CAPTURE') &&
+                isCaptureEvent &&
                 order.paymentDetails?.status !== 'refunded'
             ) {
-                const capturedId = typeof entity?.id === 'string' ? entity.id : null;
+                const capturedId = typeof paymentEntity?.id === 'string' ? paymentEntity.id : null;
                 const capturedPaise =
-                    Number.isInteger(entity?.amount) && entity.amount > 0 ? entity.amount : null;
+                    [paymentEntity?.amount, entity?.amount_paid, entity?.amount]
+                        .find((value) => Number.isInteger(value) && value > 0) ?? null;
                 const storedId = order.paymentDetails?.razorpayPaymentId || null;
 
                 if (storedId && capturedId && storedId !== capturedId) {
@@ -747,8 +752,19 @@ export const razorpayWebhook = async (req, res) => {
                                 err?.message || 'unknown error'
                             );
                         }
+                    } else if (claimedExtra) {
+                        refundRetryable = true;
+                        await orderModel.updateOne(
+                            { _id: order._id, 'paymentDetails.duplicateRefundPaymentId': capturedId },
+                            { $unset: { 'paymentDetails.duplicateRefundPaymentId': '' } }
+                        );
                     }
-                } else {
+                } else if (!capturedId) {
+                    refundRetryable = true;
+                    console.error(
+                        `[req:${req.id}] Webhook ${decision.code} for order ${order._id} has no captured payment id`
+                    );
+                } else if (decision.code === 'ORDER_CANCELLED' || order.cancellation?.isCancelled === true) {
                     // Capture we never recorded: write it onto the order (the
                     // webhook is authentic), then the standard claim+refund
                     // path owns the money movement and its idempotency.
@@ -759,7 +775,7 @@ export const razorpayWebhook = async (req, res) => {
                         },
                         {
                             $set: {
-                                'paymentDetails.razorpayPaymentId': storedId || capturedId,
+                                'paymentDetails.razorpayPaymentId': capturedId,
                                 'paymentDetails.status': 'completed',
                                 ...(capturedPaise
                                     ? { 'paymentDetails.razorpayAmount': capturedPaise }
@@ -789,8 +805,49 @@ export const razorpayWebhook = async (req, res) => {
                                     `[req:${req.id}] Webhook refund not started for order ${order._id}: ${claimed?.code || 'unknown'}`
                                 );
                             }
+                        } else {
+                            refundRetryable = true;
                         }
                     }
+                } else if (capturedPaise) {
+                    // Rejected capture on a live order: refund that payment
+                    // directly and leave the order's own payment state alone.
+                    try {
+                        const listed = await paymentService.listRefunds(capturedId);
+                        const liveRefund = (listed?.items || []).find((refund) => refund?.status !== 'failed');
+                        if (!liveRefund) {
+                            const result = await paymentService.refundPayment(capturedId, capturedPaise / 100, {
+                                orderId: String(order._id),
+                                reason: `Webhook ${decision.code}: ${decision.message}`,
+                            });
+                            if (!result?.success) {
+                                throw new Error(result?.error || 'unknown error');
+                            }
+                        }
+                        await orderModel.updateOne(
+                            { _id: order._id },
+                            {
+                                $push: {
+                                    orderNotes: {
+                                        note: `Refund of rejected capture ${capturedId} initiated (₹${capturedPaise / 100})`,
+                                        addedBy: 'system',
+                                    },
+                                },
+                            }
+                        );
+                    } catch (err) {
+                        refundRetryable = true;
+                        console.error(
+                            `[req:${req.id}] Rejected-capture refund failed for ${capturedId}:`,
+                            err?.message || 'unknown error'
+                        );
+                    }
+                } else {
+                    // No captured amount we can safely refund.
+                    refundRetryable = true;
+                    console.error(
+                        `[req:${req.id}] Webhook ${decision.code} for order ${order._id} has no captured payment amount`
+                    );
                 }
             }
             // Acknowledge regardless — retrying will not fix bad data.
