@@ -64,7 +64,8 @@ export const getPendingRefunds = async (req, res) => {
 export const decidePendingRefund = async (req, res) => {
     try {
         const { orderId } = req.params;
-        const decision = req.body?.decision === 'reject' ? 'reject' : 'approve';
+        // Missing/unknown values must not default to approve and move money.
+        const decision = req.body?.decision;
         const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
 
         const order = await orderModel.findById(orderId);
@@ -84,13 +85,31 @@ export const decidePendingRefund = async (req, res) => {
         if (verdict.rejection) {
             // Declining is a deliberate outcome, not a processing error: the order
             // stays cancelled and the customer is told the refund was declined.
-            order.cancellation.refundStatus = 'rejected';
-            order.cancellation.refundInitiatedBy = 'admin';
-            order.orderNotes.push({
-                note: `Refund declined by admin${note ? `: ${note}` : ''}`,
-                addedBy: 'system',
-            });
-            await order.save();
+            // Conditional on pending_approval so a concurrent approval that already
+            // started the gateway refund cannot be overwritten.
+            const rejected = await orderModel.findOneAndUpdate(
+                { _id: order._id, 'cancellation.refundStatus': 'pending_approval' },
+                {
+                    $set: {
+                        'cancellation.refundStatus': 'rejected',
+                        'cancellation.refundInitiatedBy': 'admin',
+                    },
+                    $push: {
+                        orderNotes: {
+                            note: `Refund declined by admin${note ? `: ${note}` : ''}`,
+                            addedBy: 'system',
+                        },
+                    },
+                },
+                { new: true }
+            );
+            if (!rejected) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'This refund was already updated by another request',
+                    code: 'REFUND_STATE_CHANGED',
+                });
+            }
 
             return res.status(200).json({
                 success: true,
