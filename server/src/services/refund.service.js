@@ -104,7 +104,11 @@ export const initiateClaimedRefund = async ({ orderId, amount, initiatedBy = 'sy
                 await orderModel.updateOne(
                     { _id: order._id },
                     {
-                        $set: { 'cancellation.refundId': liveRefund.id },
+                        $set: {
+                            'cancellation.refundId': liveRefund.id,
+                            'cancellation.refundStatus': 'completed',
+                            'cancellation.refundAmount': amount,
+                        },
                         $push: { orderNotes: { note: `Refund already at gateway: ${liveRefund.id}`, addedBy: 'system' } },
                     }
                 );

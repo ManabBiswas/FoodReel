@@ -226,7 +226,8 @@ test('initiateClaimedRefund adopts an existing gateway refund instead of paying 
     orderModel.findOneAndUpdate = async () => ({
         _id: 'o1', paymentDetails: { razorpayPaymentId: 'pay_1', status: 'completed' }
     });
-    orderModel.updateOne = async () => ({ modifiedCount: 1 });
+    let applied = null;
+    orderModel.updateOne = async (filter, update) => { applied = update; return { modifiedCount: 1 }; };
     let refundCalls = 0;
     paymentService.refundPayment = async () => { refundCalls += 1; return { success: true, refund: { id: 'rfnd_new' } }; };
     paymentService.listRefunds = async () => ({
@@ -238,6 +239,8 @@ test('initiateClaimedRefund adopts an existing gateway refund instead of paying 
     assert.equal(result.refund.refundId, 'rfnd_existing');
     assert.equal(result.refund.recovered, true);
     assert.equal(refundCalls, 0, 'the gateway must not be asked to refund twice');
+    assert.equal(applied.$set['cancellation.refundStatus'], 'completed', 'recovered refund must not stay processing');
+    assert.equal(applied.$set['cancellation.refundAmount'], 500);
 });
 
 test('adminProfile refuses a deactivated admin even with a valid token', async () => {
