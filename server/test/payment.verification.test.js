@@ -227,6 +227,22 @@ describe('verifyPaymentBinding — order state guards', () => {
         assert.equal(result.status, 409);
     });
 
+    test('rejects payment against an order parked in cancel_requested', () => {
+        const order = makeOrder({
+            status: 'cancel_requested',
+            cancelRequest: { status: 'pending', requestedBy: 'partner' },
+        });
+
+        const result = verifyPaymentBinding({
+            order,
+            razorpayOrderId: 'order_razorpay_expensive',
+            gatewayPayment: makeGatewayPayment(),
+        });
+        assert.equal(result.ok, false);
+        assert.equal(result.code, FAILURE.ORDER_CANCELLED);
+        assert.equal(result.status, 409);
+    });
+
     test('a COD order is never settled by an online payment', () => {
         const order = makeOrder({
             paymentDetails: {

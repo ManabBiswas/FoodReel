@@ -112,6 +112,16 @@ describe('payment.captured', () => {
         assert.equal(result.code, 'ORDER_CANCELLED');
     });
 
+    test('refuses a capture on a cancel_requested order instead of un-cancelling it', () => {
+        const order = freshOrder({
+            status: 'cancel_requested',
+            cancelRequest: { status: 'pending', requestedBy: 'partner' },
+        });
+        const result = decideWebhookAction({ event: 'payment.captured', entity: captured(), order });
+        assert.equal(result.action, ACTION.REJECT);
+        assert.equal(result.code, 'ORDER_CANCELLED');
+    });
+
     test('ignores when the order cannot be located', () => {
         const result = decideWebhookAction({ event: 'payment.captured', entity: captured(), order: null });
         assert.equal(result.action, ACTION.IGNORE);
@@ -277,6 +287,17 @@ describe('order.paid', () => {
 
     test('refuses order.paid for an order that is cancelled', () => {
         const order = freshOrder({ status: 'cancelled', cancellation: { isCancelled: true } });
+        const result = decideWebhookAction({
+            event: 'order.paid',
+            entity: { id: 'order_ABC', notes: { orderId: 'o1' } },
+            order,
+        });
+        assert.equal(result.action, ACTION.REJECT);
+        assert.equal(result.code, 'ORDER_CANCELLED');
+    });
+
+    test('refuses order.paid for an order parked in cancel_requested', () => {
+        const order = freshOrder({ status: 'cancel_requested', cancelRequest: { status: 'pending' } });
         const result = decideWebhookAction({
             event: 'order.paid',
             entity: { id: 'order_ABC', notes: { orderId: 'o1' } },

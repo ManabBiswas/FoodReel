@@ -985,6 +985,8 @@ async function cancelOrder(req, res) {
                 _id: orderId,
                 status: { $in: ['pending', 'confirmed', 'preparing'] },
                 'cancellation.isCancelled': { $ne: true },
+                // Pin to the payment state the refund decision was based on.
+                'paymentDetails.status': order.paymentDetails?.status ?? null,
             },
             {
                 $set: {

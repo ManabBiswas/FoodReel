@@ -789,6 +789,8 @@ const cancelOrder = async (req, res) => {
             {
                 _id: orderId,
                 status: { $in: ['pending', 'confirmed', 'preparing', 'cancel_requested'] },
+                // The refund decision was computed from this payment snapshot
+                'paymentDetails.status': order.paymentDetails?.status ?? null,
             },
             update,
             { new: true }
@@ -933,6 +935,8 @@ const partnerCancelOrder = async (req, res) => {
                 _id: orderId,
                 'items.foodPartner': req.foodPartner._id,
                 status: { $in: ['pending', 'confirmed'] },
+                // Pin to the payment state the refund decision was based on.
+                'paymentDetails.status': order.paymentDetails?.status ?? null,
             },
             {
                 $set: { status: 'cancelled', cancellation },

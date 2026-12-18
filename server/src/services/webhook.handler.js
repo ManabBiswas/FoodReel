@@ -37,7 +37,7 @@ const apply = (changes, extra = {}) => ({ action: ACTION.APPLY, changes, ...extr
 const isSettled = (paymentDetails) =>
     paymentDetails?.status === 'completed' || paymentDetails?.status === 'refunded';
 
-const isCancelled = (order) => order.status === 'cancelled' || order.cancellation?.isCancelled === true;
+const isCancelled = (order) => order.status === 'cancelled' ||order.status === 'cancel_requested' || order.cancellation?.isCancelled === true;
 
 /** Order states where work has already started against the customer. */
 const IN_PROGRESS = ['preparing', 'ready', 'delivered'];

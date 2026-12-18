@@ -83,8 +83,12 @@ export function verifyOrderBinding({ order, razorpayOrderId } = {}) {
     if (paymentDetails.status === 'completed') return reject(FAILURE.ORDER_ALREADY_PAID);
     if (paymentDetails.status === 'refunded') return reject(FAILURE.ORDER_ALREADY_PAID);
 
-    // A cancelled order must never become paid (cancel-then-pay race)
-    if (order.status === 'cancelled' || order.cancellation?.isCancelled === true) {
+    // A cancelled order — or one whose partner raised a cancellation request awaiting admin review — must never become paid.
+    if (
+        order.status === 'cancelled' ||
+        order.status === 'cancel_requested' ||
+        order.cancellation?.isCancelled === true
+    ) {
         return reject(FAILURE.ORDER_CANCELLED);
     }
 
