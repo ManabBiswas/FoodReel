@@ -7,6 +7,7 @@ import { hashPassword as hashNewPassword, verifyPassword } from '../utils/passwo
 import jwt from 'jsonwebtoken'
 import emailService from '../services/email.service.js';
 import { authCookieOptions } from '../utils/cookies.js';
+import { normalizeEmail, emailMatch } from '../utils/email.js';
 
 // Account-enumeration guard - see register() below.
 const PARTNER_REGISTER_TAKEN_MESSAGE =
@@ -26,14 +27,16 @@ async function register(req,res) {
         const lat = latitude ? parseFloat(latitude) : null;
         const lng = longitude ? parseFloat(longitude) : null;
         
-        const isPartnerExist = await foodPartnerModel.findOne({email})
+        const normalizedEmail = normalizeEmail(email);
+
+        const isPartnerExist = await foodPartnerModel.findOne(emailMatch(normalizedEmail))
         if(isPartnerExist){
             return res.status(409).json({error: PARTNER_REGISTER_TAKEN_MESSAGE});
         }else{
             const hashPassword = await hashNewPassword(password);
             const foodPartner = await foodPartnerModel.create({
                 companyName,
-                email,
+                email: normalizedEmail,
                 mobile: mobileNumber,
                 password: hashPassword,
                 address,
@@ -63,15 +66,16 @@ async function register(req,res) {
 async function login(req,res){
     try{
         const {email,password} = req.body;
+        const normalizedEmail = normalizeEmail(email);
         
         // Validate input
-        if (!email || !password) {
+        if (!normalizedEmail || !password) {
             return res.status(400).json({
                 error: "Email and password are required"
             });
         }
 
-        const foodPartner = await foodPartnerModel.findOne({email});
+        const foodPartner = await foodPartnerModel.findOne(emailMatch(normalizedEmail));
         if(!foodPartner){
             return res.status(400).json({
                 error: "Invalid email or password"

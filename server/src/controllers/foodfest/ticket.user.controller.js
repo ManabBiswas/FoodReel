@@ -16,7 +16,7 @@ export const browseEvents = async (req, res) => {
         const skip = Math.max(parseInt(req.query?.skip, 10) || 0, 0);
         // A live event must stay browsable so buyers can open it on event day.
         const events = await FoodFestEvent.find({ status: { $in: ['published', 'live'] } })
-            .select('name description venue startTime endTime bannerImage status')
+            .select('name description venue.address venue.city startTime endTime bannerImage status')
             .sort({ startTime: 1 })
             .skip(skip)
             .limit(limit);
@@ -44,7 +44,9 @@ export const getEventDetails = async (req, res) => {
         .lean();
         if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
-        const tiers = await FoodFestTier.find({ eventId, active: true }).limit(100);
+        const tiers = await FoodFestTier.find({ eventId, active: true })
+            .select('name price currency quantity sold reserved active salesStart salesEnd')
+            .limit(100);
         
         res.status(200).json({ 
             success: true, 

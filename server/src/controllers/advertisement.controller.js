@@ -137,7 +137,7 @@ export const getAdvertisementsAll = async (req, res) => {
 
     const advertisements = await Advertisement
       .find({ isActive: true })
-      .populate('partnerId', 'companyName email verified profileImage')
+      .populate('partnerId', 'companyName verified profileImage')
       .sort(sortObj)
       .skip(validSkip)
       .limit(validLimit)
@@ -180,7 +180,7 @@ export const getAdvertisementById = async (req, res) => {
   try {
     const advertisement = await Advertisement
       .findById(req.params.id)
-      .populate('partnerId', 'companyName email')
+      .populate('partnerId', 'companyName verified profileImage')
 
     if (!advertisement) return res.status(404).json({ error: 'Advertisement not found' })
 

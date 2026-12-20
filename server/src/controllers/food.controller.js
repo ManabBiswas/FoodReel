@@ -204,7 +204,7 @@ const getActiveAdvertisements = async (req, res) => {
                     { validUntil: { $exists: false } }
                 ]
             })
-            .populate('foodPartner', 'companyName email verified profileImage')
+            .populate('foodPartner', 'companyName verified profileImage')
             .sort({ createdAt: -1 })
             .limit(validLimit)
             .lean();
@@ -238,7 +238,7 @@ const getFoodItemsWithPricing = async (req, res) => {
 
         const foodItems = await foodModel
             .find(filter)
-            .populate('foodPartner', 'companyName email verified profileImage address')
+            .populate('foodPartner', 'companyName verified profileImage address')
             .sort({ price: 1 })
             .limit(validLimit)
             .lean();
@@ -337,7 +337,6 @@ const getTrendingFoods = async (req, res) => {
                     likeCount: 1, commentCount: 1, savesCount: 1,
                     tags: 1, trendingScore: 1, createdAt: 1,
                     "foodPartner.companyName": 1,
-                    "foodPartner.email": 1,
                     "foodPartner.verified": 1
                 }
             }
@@ -375,7 +374,7 @@ const getAllFoods = async (req, res) => {
 
         const foods = await foodModel
             .find(filter)
-            .populate('foodPartner', 'companyName email verified profileImage')
+            .populate('foodPartner', 'companyName verified profileImage')
             .populate('likes', '_id')
             .sort(sortObj)
             .skip(skip)
@@ -413,7 +412,7 @@ const getFoodById = async (req, res) => {
 
         const food = await foodModel
             .findOne({ _id: id, isActive: true, isAvailable: { $ne: false } })
-            .populate('foodPartner', 'companyName email verified profileImage')
+            .populate('foodPartner', 'companyName verified profileImage')
             .populate('likes', '_id')
             .lean();
 

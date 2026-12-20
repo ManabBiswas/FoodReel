@@ -2,14 +2,15 @@ import emailService from "../services/email.service.js";
 import userModel from "../models/user.Model.js";
 import foodPartnerModel from "../models/foodPartner.Model.js";
 import { serverError } from "../utils/apiError.js";
+import { normalizeEmail, emailMatch } from "../utils/email.js";
 
 // Arbitrary mail relay guard.
 async function isKnownRecipient(address) {
-    const normalized = String(address || '').trim().toLowerCase();
+    const normalized = normalizeEmail(address);
     if (!normalized) return false;
     const [user, partner] = await Promise.all([
-        userModel.exists({ email: normalized }),
-        foodPartnerModel.exists({ email: normalized })
+        userModel.exists(emailMatch(normalized)),
+        foodPartnerModel.exists(emailMatch(normalized))
     ]);
     return Boolean(user || partner);
 }

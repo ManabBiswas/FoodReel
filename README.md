@@ -295,14 +295,14 @@ See `server/.env.example` for the full list with placeholders.
 **Deployment:**
 - **Backend (Render):** `render.yaml` at the repo root defines the service (`rootDir: server`, `/health` check). Render prompts for secrets and never commits them.
 - **Frontend (Netlify):** set the **base directory = `Client`** in the dashboard. `Client/netlify.toml` sets the build command, publish directory, cache headers, and the SPA rewrite. `Client/.env.production` carries `VITE_API_BASE_URL` (read at build time). Set `FRONTEND_URL` on Render to your Netlify origin so the CORS allowlist matches.
-- **Keeping Render awake:** Render's free tier idles the service after ~15 minutes, so the first request after idle pays a cold start (33s measured, vs 0.7s warm). `.github/workflows/keep-render-warm.yml` pings `/health` weekly (cron `0 0 */7 * *`, or trigger it manually from the Actions tab). Set the repo secret `RENDER_HEALTH_URL` to override the production URL. GitHub disables scheduled workflows in public repos after 60 days of inactivity.
+- **Keeping Render awake:** Render's free tier idles the service after ~15 minutes, so the first request after idle pays a cold start (33s measured, vs 0.7s warm). `.github/workflows/keep-render-warm.yml` pings `/health` once a day at 00:00 UTC (cron `0 0 * * *`, or trigger it manually from the Actions tab). Set the repo secret `RENDER_HEALTH_URL` to override the production URL. GitHub disables scheduled workflows in public repos after 60 days of inactivity.
 
 ### Automation
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | `.github/workflows/ci.yml` | push / PR to `main` | Server import + app-load check, `npm test`, client lint + build, dependency audit |
-| `.github/workflows/keep-render-warm.yml` | weekly / manual | Pings Render `/health` to cap cold-start frequency |
+| `.github/workflows/keep-render-warm.yml` | daily / manual | Pings Render `/health` once a day |
 
 Server tests run with `cd server && npm test` (Node's built-in runner; no test framework installed). `npm run sweep` prints a read-only data consistency report.
 

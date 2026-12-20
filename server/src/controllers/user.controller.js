@@ -3,6 +3,7 @@ import orderModel from "../models/order.model.js";
 import reviewModel from "../models/review.model.js";
 import bcrypt from "bcrypt";
 import { serverError } from "../utils/apiError.js";
+import storageService from "../services/storage.service.js";
 
 // Delivery contact numbers are stored as canonical 10-digit Indian mobiles.
 // Accept +91/0 prefixes on input so pasted numbers still work.
@@ -61,10 +62,15 @@ async function uploadProfilePicture(req, res) {
         if (!req.file.mimetype.startsWith('image/')) {
             return res.status(400).json({ error: "Only image files are allowed" });
         }
+        const uploaded = await storageService.uploadFile(
+            req.file.buffer,
+            `profile-${userId}`,
+            req.file.mimetype
+        );
 
         const updatedUser = await userModel.findByIdAndUpdate(
             userId,
-            { profileImage: req.file.buffer },
+            { profileImage: uploaded.url },
             { new: true }
         );
 
@@ -74,7 +80,7 @@ async function uploadProfilePicture(req, res) {
 
         res.status(200).json({
             message: "Profile picture updated successfully",
-            profileImage: `data:image/jpeg;base64,${updatedUser.profileImage.toString('base64')}`
+            profileImage: updatedUser.profileImage
         });
     } catch (error) {
         serverError(res, error);

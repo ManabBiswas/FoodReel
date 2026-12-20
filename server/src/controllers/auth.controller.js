@@ -10,6 +10,7 @@ import storageService from "../services/storage.service.js";
 import { authCookieOptions } from "../utils/cookies.js";
 import { timingSafeStringEqual } from "../utils/secureCompare.js";
 import { serverFail, serverError } from "../utils/apiError.js";
+import { normalizeEmail, emailMatch } from "../utils/email.js";
 
 const REGISTER_TAKEN_MESSAGE =
     "Registration could not be completed with these details. If you already have an account, please log in or reset your password.";
@@ -30,15 +31,16 @@ const revokeSession = async (model, token) => {
 async function register(req, res) {
     try {
         const { firstName, lastName, email, password, mobile } = req.body;
+        const normalizedEmail = normalizeEmail(email);
 
         // Validate required fields
-        if (!firstName || !lastName || !email || !password) {
+        if (!firstName || !lastName || !normalizedEmail || !password) {
             return res.status(400).json({
                 error: "First name, last name, email, and password are required"
             });
         }
 
-        const isUserExist = await userModel.findOne({ email });
+        const isUserExist = await userModel.findOne(emailMatch(normalizedEmail));
         if (isUserExist) {
             return res.status(409).json({ error: REGISTER_TAKEN_MESSAGE });
         }
@@ -48,7 +50,7 @@ async function register(req, res) {
         const userData = {
             firstName,
             lastName,
-            email,
+            email: normalizedEmail,
             password: hashPassword,
             mobile
         };
@@ -104,15 +106,16 @@ async function register(req, res) {
 async function login(req, res) {
     try {
         const { email, password } = req.body;
+        const normalizedEmail = normalizeEmail(email);
 
         // Validate input
-        if (!email || !password) {
+        if (!normalizedEmail || !password) {
             return res.status(400).json({
                 error: "Email and password are required"
             });
         }
 
-        const user = await userModel.findOne({ email });
+        const user = await userModel.findOne(emailMatch(normalizedEmail));
         if (!user) {
             return res.status(400).json({
                 error: "Invalid email or password"
@@ -286,11 +289,22 @@ async function changePassword(req, res) {
         // Hash new password
         const hashedNewPassword = await hashNewPassword(newPassword);
 
-        // Update password
-        await userModel.findByIdAndUpdate(userId, {
-            password: hashedNewPassword,
-            $inc: { tokenVersion: 1 }
-        });
+        // Update password and revoke other sessions, then reissue this session's cookie with the new tokenVersion so the current tab stays signed in.
+        const updatedUser = await userModel.findByIdAndUpdate(
+            userId,
+            {
+                password: hashedNewPassword,
+                $inc: { tokenVersion: 1 }
+            },
+            { new: true }
+        );
+
+        const token = jwt.sign(
+            { id: updatedUser._id, email: updatedUser.email, tv: updatedUser.tokenVersion ?? 0 },
+            process.env.JWT_SECRET,
+            { expiresIn: "7d" }
+        );
+        res.cookie("userToken", token, authCookieOptions());
 
         res.status(200).json({ message: "Password changed successfully" });
 
@@ -303,9 +317,9 @@ const RESET_LINK_TTL = "10m";
 
 async function forgotPassword(req, res) {
     try {
-        const email = String(req.body?.email ?? "").trim().toLowerCase();
-        const user = await userModel.findOne({ email });
-        const partner = user ? null : await foodPartnerModel.findOne({ email });
+        const email = normalizeEmail(req.body?.email);
+        const user = email ? await userModel.findOne(emailMatch(email)) : null;
+        const partner = user || !email ? null : await foodPartnerModel.findOne(emailMatch(email));
         const account = user || partner;
 
         if (account) {
