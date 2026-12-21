@@ -501,10 +501,17 @@ I build and ship full-stack web applications — not presentations about them. T
 
 ## Next steps / TODO
 
-### High priority
+### High priority — audit round 2 remaining
+
+- [ ] Finish Bucket A: verified-purchase order item check, reject stall approvals on dead events, ticket-purchase rate limit + pending cap, admin `super`/`gate` role split
+- [ ] Finish Bucket B races: cart checkout claim/clear, gateway-order reuse + claim ownership, webhook ledger `processing` lease, coupon consume/release, FoodFest ticket/stall refund + slot/status races, stall deadline grace, refund sweeper rotation
+- [ ] Smaller hardening: missing payment/refund indexes, bad-input 400s, `addToCart` `isActive`, startup `RAZORPAY_WEBHOOK_SECRET`, `/health` 503 on Mongo down
+
+### High priority — launch ops
 
 - [ ] Razorpay sandbox round-trip (needs test-mode credentials)
 - [ ] Migration plan: production Atlas traffic; whether orders/payments move or launch fresh
+- [ ] Verify SMTP end-to-end
 
 ### Medium priority (enhancements)
 
@@ -521,10 +528,12 @@ I build and ship full-stack web applications — not presentations about them. T
 
 ### Current status
 
-- **Completed:** coupon system end-to-end (cart + reel quick checkout), address-phone validation, partner min-order-value and scoped coupons, reel order flow, FoodFest tickets/stall applications, admin/partner dashboard theme, full test suite, CI pipeline
+- **Completed:** coupon system end-to-end (cart + reel quick checkout), address-phone validation, partner min-order-value and scoped coupons, reel order flow, FoodFest tickets/stall applications/escrow ledger, admin/partner dashboard theme, full test suite (616 tests / 51 suites), CI pipeline
 - **Completed:** COD and Razorpay consumption of coupons, immutable order snapshots, redemption release on cancellation
-- **Completed:** server-backed food search, stall display with reviews/upvotes, realtime event socket layer, multi-organizer co-organizers, audit hardening across payments, webhooks, carts, admin deletes and FoodFest gate scans
+- **Completed:** server-backed food search, stall display with reviews/upvotes, realtime event socket layer, multi-organizer co-organizers
+- **Completed (audit round 2):** admin refund decision + conditional reject, refund recovery status, webhook `order.paid`/rejected-capture/`payment.failed` fixes, cancel-vs-payment race pinning, `cancel_requested` payment guard, profile-picture ImageKit upload, password-change session reissue, mixed-case email normalization, public partner-email and FoodFest GPS/tier-id leak fixes, daily keep-warm workflow
 - **In progress:** none
+- **Next:** Bucket A (4 items) then Bucket B (12 items) from the audit checklist
 - **Blocked:** Razorpay live round-trip (credentials), production migration, admin visual check
 
 ---
