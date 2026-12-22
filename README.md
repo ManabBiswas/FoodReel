@@ -2,7 +2,7 @@
 
 **FoodReel** is a full-stack social and commerce platform I designed and built end to end. Restaurants share their dishes as short videos and images, Instagram/TikTok-style. Customers discover food on the reel, order in-app, and pay by Razorpay or Cash on Delivery — and there's a promo-code system that works as carefully as anywhere, because coupons are money, not decoration.
 
-**Live:** [foodreel-watch.netlify.app](https://foodreel-watch.netlify.app) — backend at [foodreel-ufxk.onrender.com/health](https://foodreel-ufxk.onrender.com/health) (free-tier Render, cold starts after idle; health returns `{"status":"ok","mongo":"up"}`).
+**Live:** [foodreel-watch.netlify.app](https://foodreel-watch.netlify.app) — backend API hosted on Render (free tier, cold starts after idle; `/health` returns `{"status":"ok","mongo":"up"}`).
 
 The repository contains a React + Vite frontend (`Client/`) and an Express + Node backend (`server/`), with MongoDB for persistence and ImageKit for media storage.
 

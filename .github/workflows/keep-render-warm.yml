@@ -28,11 +28,16 @@ jobs:
     steps:
       - name: Ping backend
         env:
-          # Set this in repo Settings > Secrets and variables > Actions to avoid
-          # hardcoding the URL. Falls back to the known production host.
-          RENDER_HEALTH_URL: ${{ secrets.RENDER_HEALTH_URL || 'https://foodreel-ufxk.onrender.com/health' }}
+          # Set this in repo Settings > Secrets and variables > Actions.
+          # Required — do not hardcode the backend host in the repository.
+          RENDER_HEALTH_URL: ${{ secrets.RENDER_HEALTH_URL }}
         run: |
           set -euo pipefail
+
+          if [ -z "${RENDER_HEALTH_URL:-}" ]; then
+            echo "::error::Repository secret RENDER_HEALTH_URL is not set"
+            exit 1
+          fi
 
           # Clear any previous body: curl does not write the output file when it
           # fails before connecting, so a stale file would be printed as the error.
