@@ -69,11 +69,19 @@ export const createReview = async (req, res) => {
         // into the hoisted variable before either runs.
         isVerifiedPurchase = false;
         if (orderId) {
-            const order = await orderModel.findOne({
+            const orderFilter = {
                 _id: orderId,
                 user: userId,
-                status: 'delivered'
-            });
+                status: 'delivered',
+            };
+            if (foodItemId) {
+                 orderFilter.items = {
+                    $elemMatch: { foodItem: foodItemId, foodPartner: resolvedFoodPartnerId }
+                };
+            } else {
+                orderFilter['items.foodPartner'] = resolvedFoodPartnerId;
+            }
+            const order = await orderModel.findOne(orderFilter);
             isVerifiedPurchase = !!order;
         }
 

@@ -62,7 +62,7 @@ test('editing a rejected or flagged review returns it to moderation', () => {
     for (const fn of ['createReview', 'updateReview']) {
         const start = src.indexOf(`export const ${fn}`);
         assert.ok(start > -1, `${fn} must exist`);
-        const block = src.slice(start, start + 5000);
+        const block = src.slice(start, start + 6500);
         assert.match(block, /status === 'rejected'/, `${fn} must re-moderate edited reviews`);
         assert.match(block, /status = 'pending'/);
     }
