@@ -34,3 +34,5 @@ server/scripts/data-repair-backup.json
 *.err
 *.out
 server-run.log
+
+docs/guides/*.pdf
