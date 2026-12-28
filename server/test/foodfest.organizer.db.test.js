@@ -282,6 +282,7 @@ test('co-organizers can manage the event but cannot change the co-organizer list
         body: { description: 'Changed by co-organizer' }
     });
     assert.equal(updated.statusCode, 200);
+    assert.equal(updated.payload.event.stats?.totalRevenue, undefined);
 
     const denied = await call(organizer.updateMyEvent, {
         user: { _id: coOrganizer._id },
@@ -924,22 +925,65 @@ test('co-organizers see attendee and bid details without contact info or revenue
         mobile: '9876543210',
         address: '2 Stall Street'
     });
-    const event = await makeEvent({ coOrganizers: [coOrganizer._id] });
+    const event = await makeEvent({
+        coOrganizers: [coOrganizer._id],
+        stats: { totalRevenue: 5000, ticketsSold: 1 }
+    });
     const tier = await makeTier(event._id);
-    await makeTicket(event._id, tier._id, { status: 'valid', priceAtPurchase: 500 });
+    await makeTicket(event._id, tier._id, {
+        status: 'valid',
+        priceAtPurchase: 500,
+        paymentDetails: {
+            razorpayOrderId: 'order_t1',
+            razorpayPaymentId: 'pay_t1',
+            razorpayAmount: 50000,
+            paidAt: new Date()
+        },
+        refundId: 'rfnd_t1'
+    });
     await FoodFestStallApplication.create({
         eventId: event._id,
         foodPartner: partner._id,
         proposedItems: [],
         position: 'Gate A',
         bidAmount: 5000,
-        status: 'pending'
+        status: 'pending',
+        paymentDetails: {
+            razorpayOrderId: 'order_s1',
+            razorpayPaymentId: 'pay_s1',
+            razorpayAmount: 500000,
+            razorpaySignature: 'sig_s1',
+            paidAt: new Date()
+        },
+        refundId: 'rfnd_s1'
     });
+
+    const creatorList = await call(organizer.listMyEvents);
+    assert.equal(creatorList.payload.events[0].stats.totalRevenue, 5000);
+    const coList = await call(organizer.listMyEvents, { user: { _id: coOrganizer._id } });
+    assert.equal(coList.statusCode, 200);
+    assert.equal(coList.payload.events[0].stats.totalRevenue, undefined);
+    assert.equal(coList.payload.events[0].stats.ticketsSold, 1);
+
+    const creatorDetail = await call(organizer.getMyEvent, {
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(creatorDetail.payload.event.stats.totalRevenue, 5000);
+    const coDetail = await call(organizer.getMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(coDetail.statusCode, 200);
+    assert.equal(coDetail.payload.event.stats.totalRevenue, undefined);
+    assert.equal(coDetail.payload.summary.revenue, undefined);
+    assert.equal(coDetail.payload.summary.escrow, undefined);
 
     const creatorTickets = await call(organizer.listMyEventTickets, {
         params: { eventId: String(event._id) }
     });
     assert.equal(creatorTickets.payload.tickets[0].user.email, buyerEmail);
+    assert.equal(creatorTickets.payload.tickets[0].priceAtPurchase, 500);
+    assert.equal(creatorTickets.payload.tickets[0].paymentDetails.razorpayPaymentId, 'pay_t1');
     const coTickets = await call(organizer.listMyEventTickets, {
         user: { _id: coOrganizer._id },
         params: { eventId: String(event._id) }
@@ -948,12 +992,17 @@ test('co-organizers see attendee and bid details without contact info or revenue
     assert.equal(coTickets.payload.tickets[0].user.email, undefined);
     assert.equal(coTickets.payload.tickets[0].user.firstName, 'Asha');
     assert.equal(coTickets.payload.tickets[0].status, 'valid');
+    assert.equal(coTickets.payload.tickets[0].priceAtPurchase, undefined);
+    assert.equal(coTickets.payload.tickets[0].paymentDetails, undefined);
+    assert.equal(coTickets.payload.tickets[0].refundId, undefined);
 
     const creatorStalls = await call(organizer.listMyStalls, {
         params: { eventId: String(event._id) }
     });
     assert.equal(creatorStalls.payload.stalls[0].foodPartner.email, 'partner@example.com');
     assert.equal(creatorStalls.payload.stalls[0].foodPartner.mobile, '9876543210');
+    assert.equal(creatorStalls.payload.stalls[0].paymentDetails.razorpayPaymentId, 'pay_s1');
+    assert.equal(creatorStalls.payload.stalls[0].refundId, 'rfnd_s1');
     const coStalls = await call(organizer.listMyStalls, {
         user: { _id: coOrganizer._id },
         params: { eventId: String(event._id) }
@@ -965,6 +1014,8 @@ test('co-organizers see attendee and bid details without contact info or revenue
     assert.equal(coStalls.payload.stalls[0].bidAmount, 5000);
     assert.equal(coStalls.payload.stalls[0].status, 'pending');
     assert.equal(coStalls.payload.stalls[0].position, 'Gate A');
+    assert.equal(coStalls.payload.stalls[0].paymentDetails, undefined);
+    assert.equal(coStalls.payload.stalls[0].refundId, undefined);
 
     const emailService = (await import('../src/services/email.service.js')).default;
     const realSendEmail = emailService.sendEmail;
@@ -982,6 +1033,9 @@ test('co-organizers see attendee and bid details without contact info or revenue
     assert.equal(coDecision.statusCode, 200);
     assert.equal(coDecision.payload.application.foodPartner.companyName, 'Chai Point');
     assert.equal(coDecision.payload.application.foodPartner.email, undefined);
+    assert.equal(coDecision.payload.application.foodPartner.mobile, undefined);
+    assert.equal(coDecision.payload.application.paymentDetails, undefined);
+    assert.equal(coDecision.payload.application.refundId, undefined);
 
     const creatorSummary = await call(organizer.getMyEventSummary, {
         params: { eventId: String(event._id) }
@@ -996,14 +1050,6 @@ test('co-organizers see attendee and bid details without contact info or revenue
     assert.equal(coSummary.payload.summary.revenue, undefined);
     assert.equal(coSummary.payload.summary.escrow, undefined);
     assert.equal(coSummary.payload.summary.totalTickets, 1);
-
-    const coDetail = await call(organizer.getMyEvent, {
-        user: { _id: coOrganizer._id },
-        params: { eventId: String(event._id) }
-    });
-    assert.equal(coDetail.statusCode, 200);
-    assert.equal(coDetail.payload.summary.revenue, undefined);
-    assert.equal(coDetail.payload.summary.escrow, undefined);
 });
 
 test('co-organizers can publish and go live but only the creator can complete or cancel', needsDb, async () => {
@@ -1022,6 +1068,7 @@ test('co-organizers can publish and go live but only the creator can complete or
     });
     assert.equal(published.statusCode, 200);
     assert.equal(published.payload.event.status, 'published');
+    assert.equal(published.payload.event.stats?.totalRevenue, undefined);
 
     const running = await makeEvent({
         name: 'Team live',
@@ -1036,6 +1083,7 @@ test('co-organizers can publish and go live but only the creator can complete or
     });
     assert.equal(live.statusCode, 200);
     assert.equal(live.payload.event.status, 'live');
+    assert.equal(live.payload.event.stats?.totalRevenue, undefined);
 
     const deniedComplete = await call(organizer.completeMyEvent, {
         user: { _id: coOrganizer._id },

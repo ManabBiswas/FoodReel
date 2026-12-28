@@ -1,6 +1,7 @@
 import FoodFestEvent from "../../models/FoodFestEvent.model.js";
 import FoodFestTier from "../../models/FoodFestTier.model.js";
 import FoodFestTicket from "../../models/FoodFestTicket.model.js";
+import FoodFestTicketPurchaseLock from "../../models/FoodFestTicketPurchaseLock.model.js";
 import paymentService from "../../services/payment.service.js";
 import { verifyTicketPaymentBinding } from "../../services/payment.verification.js";
 import { finalizeTicketPayment } from "../../services/foodfest.ticket.service.js";
@@ -72,6 +73,18 @@ export const purchaseTicket = async (req, res) => {
 
         const now = new Date();
 
+        // Ensure the per-buyer/event lock exists before the transaction so the first concurrent purchases serialize on an update instead of racing an upsert.
+        const lockId = `${userId}:${eventId}`;
+        try {
+            await FoodFestTicketPurchaseLock.updateOne(
+                { _id: lockId },
+                { $set: { expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000) } },
+                { upsert: true }
+            );
+        } catch (err) {
+            if (err?.code !== 11000) throw err;
+        }
+
         // Phase 1: reserve inventory + create the pending ticket. Runs as one
         // transaction on a replica set or single node. Early returns here commit
         // an empty transaction (nothing was written yet).
@@ -94,6 +107,13 @@ export const purchaseTicket = async (req, res) => {
             if (now < event.salesStart || now > event.salesEnd) {
                 return { status: 400, message: "Tickets are not currently on sale" };
             }
+
+            // Write the lock first
+            await FoodFestTicketPurchaseLock.updateOne(
+                { _id: lockId },
+                { $inc: { seq: 1 } },
+                { session }
+            );
 
             const pendingCountQuery = FoodFestTicket.countDocuments({
                 user: userId,

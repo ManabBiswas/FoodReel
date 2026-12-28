@@ -243,7 +243,8 @@ test('ticket purchase validates event and tier state in the reserve query', () =
     const src = read('src/controllers/foodfest/ticket.user.controller.js');
     const start = src.indexOf('export const purchaseTicket');
     assert.ok(start > -1, 'purchaseTicket must exist');
-    const block = src.slice(start, start + 2600);
+    const next = src.indexOf('\nexport const ', start + 1);
+    const block = src.slice(start, next === -1 ? undefined : next);
     assert.match(block, /status:\s*\{\s*\$in:\s*\[\s*'published',\s*'live'\s*\]/, 'only published/live events may sell');
     assert.match(block, /active:\s*true/, 'inactive tiers must not sell');
     assert.match(block, /salesStart/, 'the tier sales window must be enforced');

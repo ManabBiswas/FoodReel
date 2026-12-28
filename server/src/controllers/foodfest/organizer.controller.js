@@ -103,6 +103,24 @@ const findOwnedZone = async (userId, zoneId) => {
 
 const isEventOrganizer = (event, userId) => String(event.organizer) === String(userId);
 
+const TICKET_FINANCIAL_FIELDS = [
+    'priceAtPurchase', 'paymentDetails',
+    'refundClaimedAt', 'refundId', 'refundedAt',
+    'duplicateRefundPaymentId', 'duplicateRefundId', 'duplicateRefundedAt'
+];
+const STALL_FINANCIAL_FIELDS = [
+    'paymentDetails',
+    'refundClaimedAt', 'refundId', 'refundedAt',
+    'duplicateRefundPaymentId', 'duplicateRefundId', 'duplicateRefundedAt'
+];
+
+const redactEventFinancials = (event, isCreator) => {
+    if (isCreator) return event;
+    const plain = typeof event?.toObject === 'function' ? event.toObject() : event;
+    if (plain?.stats) delete plain.stats.totalRevenue;
+    return plain;
+};
+
 const summarizeEvent = async (event, { includeFinancials = true } = {}) => {
     const eventId = event._id || event;
     const [rows, tiers, escrow] = await Promise.all([
@@ -167,9 +185,12 @@ export const listMyEvents = async (req, res) => {
         const events = await FoodFestEvent.find({
             organizerType: 'user',
             $or: [{ organizer: req.user._id }, { coOrganizers: req.user._id }]
-        }).sort({ startTime: 1, createdAt: -1 });
+        }).sort({ startTime: 1, createdAt: -1 }).lean();
 
-        res.status(200).json({ success: true, events });
+        res.status(200).json({
+            success: true,
+            events: events.map((event) => redactEventFinancials(event, isEventOrganizer(event, req.user._id)))
+        });
     } catch (error) {
         serverFail(res, error);
     }
@@ -184,15 +205,22 @@ export const getMyEvent = async (req, res) => {
         }
 
         const { event } = access;
+        const isCreator = isEventOrganizer(event, req.user._id);
         await event.populate('coOrganizers', 'email');
         await event.populate('gateStaff', 'firstName lastName email');
         const [tiers, zones, summary] = await Promise.all([
             FoodFestTier.find({ eventId: event._id }).sort({ price: 1 }),
             FoodFestZone.find({ eventId: event._id }).sort({ name: 1 }),
-            summarizeEvent(event, { includeFinancials: isEventOrganizer(event, req.user._id) })
+            summarizeEvent(event, { includeFinancials: isCreator })
         ]);
 
-        res.status(200).json({ success: true, event, tiers, zones, summary });
+        res.status(200).json({
+            success: true,
+            event: redactEventFinancials(event, isCreator),
+            tiers,
+            zones,
+            summary
+        });
     } catch (error) {
         serverFail(res, error);
     }
@@ -333,7 +361,11 @@ export const updateMyEvent = async (req, res) => {
         event.set(updates);
         await event.save();
 
-        res.status(200).json({ success: true, message: "Event updated successfully", event });
+        res.status(200).json({
+            success: true,
+            message: "Event updated successfully",
+            event: redactEventFinancials(event, isEventOrganizer(event, req.user._id))
+        });
     } catch (error) {
         serverFail(res, error);
     }
@@ -636,11 +668,15 @@ export const listMyEventTickets = async (req, res) => {
         }
 
         const isCreator = isEventOrganizer(access.event, req.user._id);
-        const tickets = await FoodFestTicket.find(filter)
+        const query = FoodFestTicket.find(filter)
             .populate('user', isCreator ? 'firstName lastName email' : 'firstName lastName')
             .populate('tierId', 'name')
             .sort({ createdAt: -1 })
             .limit(200);
+        if (!isCreator) {
+            query.select(TICKET_FINANCIAL_FIELDS.map((field) => `-${field}`).join(' ')).lean();
+        }
+        const tickets = await query;
 
         res.status(200).json({ success: true, tickets });
     } catch (error) {
@@ -711,7 +747,7 @@ export const publishMyEvent = async (req, res) => {
         res.status(200).json({
             success: true,
             message: "Event published successfully",
-            event,
+            event: redactEventFinancials(event, isEventOrganizer(event, req.user._id)),
             warnings: capacityWarnings(zones, tiers, event.venue?.maxCapacity)
         });
     } catch (error) {
@@ -746,7 +782,11 @@ export const goLiveMyEvent = async (req, res) => {
         event.status = 'live';
         await event.save();
 
-        res.status(200).json({ success: true, message: "Event is now LIVE", event });
+        res.status(200).json({
+            success: true,
+            message: "Event is now LIVE",
+            event: redactEventFinancials(event, isEventOrganizer(event, req.user._id))
+        });
     } catch (error) {
         serverFail(res, error);
     }
@@ -836,12 +876,17 @@ export const listMyStalls = async (req, res) => {
             return res.status(access.status).json({ success: false, message: access.message });
         }
 
-        const partnerFields = isEventOrganizer(access.event, req.user._id)
+        const isCreator = isEventOrganizer(access.event, req.user._id);
+        const partnerFields = isCreator
             ? 'companyName email mobile profileImage'
             : 'companyName profileImage';
-        const stalls = await FoodFestStallApplication.find({ eventId: access.event._id })
+        const query = FoodFestStallApplication.find({ eventId: access.event._id })
             .populate('foodPartner', partnerFields)
             .sort({ appliedAt: -1 });
+        if (!isCreator) {
+            query.select(STALL_FINANCIAL_FIELDS.map((field) => `-${field}`).join(' ')).lean();
+        }
+        const stalls = await query;
 
         res.status(200).json({ success: true, stalls });
     } catch (error) {
@@ -884,7 +929,17 @@ export const decideMyStall = async (req, res) => {
             return res.status(result.status).json({ success: false, message: result.message });
         }
 
-        res.status(200).json({ success: true, message: result.message, application: result.application });
+        let application = result.application;
+        if (!isEventOrganizer(access.event, req.user._id)) {
+            application = application.toObject();
+            for (const field of STALL_FINANCIAL_FIELDS) delete application[field];
+            if (application.foodPartner) {
+                delete application.foodPartner.email;
+                delete application.foodPartner.mobile;
+            }
+        }
+
+        res.status(200).json({ success: true, message: result.message, application });
     } catch (error) {
         serverFail(res, error);
     }

@@ -875,9 +875,11 @@ const OrganizerDashboard = () => {
                                     </p>
                                   </div>
                                   <div className="flex items-center gap-3">
-                                    <span className="font-sans text-sm font-bold" style={{ color: 'var(--color-text-base)' }}>
-                                      {formatCurrency(ticket.priceAtPurchase)}
-                                    </span>
+                                    {isEventCreator && (
+                                      <span className="font-sans text-sm font-bold" style={{ color: 'var(--color-text-base)' }}>
+                                        {formatCurrency(ticket.priceAtPurchase)}
+                                      </span>
+                                    )}
                                     <span
                                       className="rounded-full px-2.5 py-0.5 font-sans text-[11px] font-bold"
                                       style={{ background: meta.bg, color: meta.text, border: `1px solid ${meta.border}` }}

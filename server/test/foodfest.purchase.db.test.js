@@ -256,6 +256,25 @@ test('a user can hold at most 5 pending ticket reservations per event', needsDb,
     assert.equal(afterRelease.statusCode, 201);
 });
 
+test('parallel purchases across tiers cannot exceed the pending cap', needsDb, async () => {
+    const event = await makeEvent();
+    const tiers = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => makeTier(event._id, { name: `Tier ${i}`, quantity: 10 }))
+    );
+    const buyer = new mongoose.Types.ObjectId();
+
+    const results = await Promise.all(
+        tiers.map((tier) => callPurchase(event._id, tier._id, buyer))
+    );
+    const statuses = results.map((r) => r.statusCode).sort((a, b) => a - b);
+
+    assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429]);
+    assert.equal(await FoodFestTicket.countDocuments({ user: buyer, status: 'pending_payment' }), 5);
+    const reserved = await Promise.all(tiers.map((tier) => reservedOf(tier._id)));
+    assert.equal(reserved.reduce((sum, n) => sum + n, 0), 5);
+    assert.equal(orderCalls, 5);
+});
+
 test('ticket purchase route is rate limited before the handler', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../src/routes/foodfest/user.routes.js', import.meta.url), 'utf8');
