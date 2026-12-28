@@ -58,6 +58,9 @@ export const getEventDetails = async (req, res) => {
     }
 };
 
+// One buyer cannot park a tier's whole inventory in unpaid reservations.
+export const MAX_PENDING_TICKETS_PER_EVENT = 5;
+
 export const purchaseTicket = async (req, res) => {
     try {
         const { eventId, tierId } = req.body;
@@ -90,6 +93,19 @@ export const purchaseTicket = async (req, res) => {
 
             if (now < event.salesStart || now > event.salesEnd) {
                 return { status: 400, message: "Tickets are not currently on sale" };
+            }
+
+            const pendingCountQuery = FoodFestTicket.countDocuments({
+                user: userId,
+                eventId,
+                status: 'pending_payment'
+            });
+            if (session) pendingCountQuery.session(session);
+            if (await pendingCountQuery >= MAX_PENDING_TICKETS_PER_EVENT) {
+                return {
+                    status: 429,
+                    message: `You already have ${MAX_PENDING_TICKETS_PER_EVENT} unpaid ticket reservations for this event. Pay for one or wait for them to expire.`
+                };
             }
 
             // Atomic reserve: the tier must be active, inside its own window, and

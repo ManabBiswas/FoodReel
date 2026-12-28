@@ -44,13 +44,33 @@ const fail = (status, message) => ({ status, message });
  * access by an admin. A missing/foreign event is reported as 404 so the API
  * does not reveal other organizers' events.
  */
-const findOwnedEvent = async (userId, eventId) => {
+export const findOwnedEvent = async (userId, eventId) => {
     if (!mongoose.isValidObjectId(eventId)) return fail(404, "Event not found");
 
     const event = await FoodFestEvent.findOne({
         _id: eventId,
         organizerType: 'user',
         $or: [{ organizer: userId }, { coOrganizers: userId }]
+    });
+    if (!event) return fail(404, "Event not found");
+    if (!event.organizerAccess) {
+        return fail(403, "Organizer access has not been granted for this event");
+    }
+    return { event };
+};
+
+/**
+ * Resolve an event this user may work the gate for: its creator,
+ * co-organizers, or assigned gate staff. Management endpoints keep using
+ * findOwnedEvent so gate staff cannot edit the event.
+ */
+export const findGateEvent = async (userId, eventId) => {
+    if (!mongoose.isValidObjectId(eventId)) return fail(404, "Event not found");
+
+    const event = await FoodFestEvent.findOne({
+        _id: eventId,
+        organizerType: 'user',
+        $or: [{ organizer: userId }, { coOrganizers: userId }, { gateStaff: userId }]
     });
     if (!event) return fail(404, "Event not found");
     if (!event.organizerAccess) {
@@ -83,7 +103,7 @@ const findOwnedZone = async (userId, zoneId) => {
 
 const isEventOrganizer = (event, userId) => String(event.organizer) === String(userId);
 
-const summarizeEvent = async (event, { includeEscrow = true } = {}) => {
+const summarizeEvent = async (event, { includeFinancials = true } = {}) => {
     const eventId = event._id || event;
     const [rows, tiers, escrow] = await Promise.all([
         FoodFestTicket.aggregate([
@@ -97,7 +117,7 @@ const summarizeEvent = async (event, { includeEscrow = true } = {}) => {
             }
         ]),
         FoodFestTier.find({ eventId }).select('quantity sold reserved'),
-        includeEscrow ? getEventEscrow(event) : null
+        includeFinancials ? getEventEscrow(event) : null
     ]);
 
     const byStatus = {};
@@ -114,12 +134,11 @@ const summarizeEvent = async (event, { includeEscrow = true } = {}) => {
     return {
         totalTickets,
         byStatus,
-        revenue,
         checkedIn: byStatus.used || 0,
         capacity: tiers.reduce((sum, tier) => sum + tier.quantity, 0),
         sold: tiers.reduce((sum, tier) => sum + tier.sold, 0),
         reserved: tiers.reduce((sum, tier) => sum + tier.reserved, 0),
-        ...(includeEscrow ? { escrow } : {})
+        ...(includeFinancials ? { revenue, escrow } : {})
     };
 };
 
@@ -166,13 +185,57 @@ export const getMyEvent = async (req, res) => {
 
         const { event } = access;
         await event.populate('coOrganizers', 'email');
+        await event.populate('gateStaff', 'firstName lastName email');
         const [tiers, zones, summary] = await Promise.all([
             FoodFestTier.find({ eventId: event._id }).sort({ price: 1 }),
             FoodFestZone.find({ eventId: event._id }).sort({ name: 1 }),
-            summarizeEvent(event, { includeEscrow: isEventOrganizer(event, req.user._id) })
+            summarizeEvent(event, { includeFinancials: isEventOrganizer(event, req.user._id) })
         ]);
 
         res.status(200).json({ success: true, event, tiers, zones, summary });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+// GET /api/foodfest/organizer/gate/events  - Events the logged-in user may scan for, with the zones the scanner needs.
+export const listMyGateEvents = async (req, res) => {
+    try {
+        const events = await FoodFestEvent.find({
+            organizerType: 'user',
+            organizerAccess: true,
+            $or: [
+                { organizer: req.user._id },
+                { coOrganizers: req.user._id },
+                { gateStaff: req.user._id }
+            ]
+        })
+            .select('name status startTime endTime venue')
+            .sort({ startTime: 1 })
+            .lean();
+
+        if (events.length === 0) {
+            return res.status(200).json({ success: true, events: [] });
+        }
+
+        const zones = await FoodFestZone.find({
+            eventId: { $in: events.map((event) => event._id) }
+        }).sort({ name: 1 }).lean();
+
+        const zonesByEvent = new Map();
+        for (const zone of zones) {
+            const key = String(zone.eventId);
+            if (!zonesByEvent.has(key)) zonesByEvent.set(key, []);
+            zonesByEvent.get(key).push(zone);
+        }
+
+        res.status(200).json({
+            success: true,
+            events: events.map((event) => ({
+                ...event,
+                zones: zonesByEvent.get(String(event._id)) || []
+            }))
+        });
     } catch (error) {
         serverFail(res, error);
     }
@@ -271,6 +334,64 @@ export const updateMyEvent = async (req, res) => {
         await event.save();
 
         res.status(200).json({ success: true, message: "Event updated successfully", event });
+    } catch (error) {
+        serverFail(res, error);
+    }
+};
+
+const GATE_STAFF_LIMIT = 25;
+
+// PUT /api/foodfest/organizer/events/:eventId/gate-staff  - Organizers assign normal user accounts as gate volunteers for their event.
+export const updateMyGateStaff = async (req, res) => {
+    try {
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+        if (LOCKED_EVENT_STATUSES.includes(access.event.status)) {
+            return res.status(409).json({
+                success: false,
+                message: "Cannot change gate staff on a completed or cancelled event"
+            });
+        }
+
+        const emails = Array.isArray(req.body.gateStaff)
+            ? [...new Set(req.body.gateStaff.map((email) => String(email).trim().toLowerCase()).filter(Boolean))]
+            : null;
+        if (!emails || emails.length > GATE_STAFF_LIMIT) {
+            return res.status(400).json({
+                success: false,
+                message: `gateStaff must be an array of up to ${GATE_STAFF_LIMIT} email addresses`
+            });
+        }
+
+        if (emails.length === 0) {
+            access.event.gateStaff = [];
+        } else {
+            const escaped = emails.map((email) => email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+            const users = await userModel.find({
+                $or: escaped.map((email) => ({ email: { $regex: `^${email}$`, $options: 'i' } }))
+            }).select('_id email');
+
+            const found = new Set(users.map((user) => user.email.toLowerCase()));
+            const missing = emails.filter((email) => !found.has(email));
+            if (missing.length > 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: `No registered user found for: ${missing.join(', ')}`
+                });
+            }
+            access.event.gateStaff = users.map((user) => user._id);
+        }
+
+        await access.event.save();
+        await access.event.populate('gateStaff', 'firstName lastName email');
+
+        res.status(200).json({
+            success: true,
+            message: "Gate staff updated",
+            gateStaff: access.event.gateStaff
+        });
     } catch (error) {
         serverFail(res, error);
     }
@@ -514,8 +635,9 @@ export const listMyEventTickets = async (req, res) => {
             filter.tierId = req.query.tierId;
         }
 
+        const isCreator = isEventOrganizer(access.event, req.user._id);
         const tickets = await FoodFestTicket.find(filter)
-            .populate('user', 'firstName lastName email')
+            .populate('user', isCreator ? 'firstName lastName email' : 'firstName lastName')
             .populate('tierId', 'name')
             .sort({ createdAt: -1 })
             .limit(200);
@@ -535,7 +657,7 @@ export const getMyEventSummary = async (req, res) => {
         }
 
         const summary = await summarizeEvent(access.event, {
-            includeEscrow: isEventOrganizer(access.event, req.user._id)
+            includeFinancials: isEventOrganizer(access.event, req.user._id)
         });
         res.status(200).json({ success: true, summary });
     } catch (error) {
@@ -639,6 +761,12 @@ export const completeMyEvent = async (req, res) => {
         }
 
         const { event } = access;
+        if (!isEventOrganizer(event, req.user._id)) {
+            return res.status(403).json({
+                success: false,
+                message: "Only the event creator can complete an event"
+            });
+        }
         if (!['published', 'live'].includes(event.status)) {
             return res.status(400).json({
                 success: false,
@@ -661,17 +789,23 @@ export const completeMyEvent = async (req, res) => {
 // PATCH /api/foodfest/organizer/events/:eventId/cancel
 export const cancelMyEvent = async (req, res) => {
     try {
-        const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+        const access = await findOwnedEvent(req.user._id, req.params.eventId);
+        if (access.status) {
+            return res.status(access.status).json({ success: false, message: access.message });
+        }
+        if (!isEventOrganizer(access.event, req.user._id)) {
+            return res.status(403).json({
+                success: false,
+                message: "Only the event creator can cancel an event"
+            });
+        }
+
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
         if (reason.length < 5 || reason.length > 300) {
             return res.status(400).json({
                 success: false,
                 message: "A reason of 5-300 characters is required to cancel an event"
             });
-        }
-
-        const access = await findOwnedEvent(req.user._id, req.params.eventId);
-        if (access.status) {
-            return res.status(access.status).json({ success: false, message: access.message });
         }
 
         const result = await cancelEventAndQueueRefunds({
@@ -702,8 +836,11 @@ export const listMyStalls = async (req, res) => {
             return res.status(access.status).json({ success: false, message: access.message });
         }
 
+        const partnerFields = isEventOrganizer(access.event, req.user._id)
+            ? 'companyName email mobile profileImage'
+            : 'companyName profileImage';
         const stalls = await FoodFestStallApplication.find({ eventId: access.event._id })
-            .populate('foodPartner', 'companyName email mobile profileImage')
+            .populate('foodPartner', partnerFields)
             .sort({ appliedAt: -1 });
 
         res.status(200).json({ success: true, stalls });

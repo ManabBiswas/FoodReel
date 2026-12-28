@@ -108,10 +108,10 @@ const makeTier = (eventId, over = {}) => FoodFestTier.create({
     ...over
 });
 
-const callPurchase = async (eventId, tierId) => {
+const callPurchase = async (eventId, tierId, userId) => {
     const req = {
         body: { eventId, tierId },
-        user: { _id: new mongoose.Types.ObjectId() }
+        user: { _id: userId || new mongoose.Types.ObjectId() }
     };
     let statusCode = 200;
     let payload;
@@ -219,4 +219,49 @@ test('a sold-out tier cannot be oversold', needsDb, async () => {
     assert.equal(statusCode, 409);
     assert.equal(await reservedOf(tier._id), 1);
     assert.equal(orderCalls, 0);
+});
+
+test('a user can hold at most 5 pending ticket reservations per event', needsDb, async () => {
+    const event = await makeEvent();
+    const tier = await makeTier(event._id, { quantity: 20 });
+    const buyer = new mongoose.Types.ObjectId();
+
+    for (let i = 0; i < 5; i++) {
+        const res = await callPurchase(event._id, tier._id, buyer);
+        assert.equal(res.statusCode, 201, `reservation ${i + 1} should succeed`);
+    }
+
+    const capped = await callPurchase(event._id, tier._id, buyer);
+    assert.equal(capped.statusCode, 429);
+    assert.match(capped.payload.message, /unpaid ticket reservations/i);
+    assert.equal(await FoodFestTicket.countDocuments({ user: buyer, status: 'pending_payment' }), 5);
+    assert.equal(await reservedOf(tier._id), 5);
+    assert.equal(orderCalls, 5);
+
+    // The cap is per user and per event: another buyer, or the same buyer on
+    // a different event, still has their own allowance.
+    const otherBuyer = await callPurchase(event._id, tier._id);
+    assert.equal(otherBuyer.statusCode, 201);
+    const otherEvent = await makeEvent({ name: 'Second Fest' });
+    const otherTier = await makeTier(otherEvent._id);
+    const otherEventRes = await callPurchase(otherEvent._id, otherTier._id, buyer);
+    assert.equal(otherEventRes.statusCode, 201);
+
+    // Releasing a reservation (sweeper expiry/cancel) frees the allowance again.
+    await FoodFestTicket.updateMany(
+        { user: buyer, eventId: event._id, status: 'pending_payment' },
+        { $set: { status: 'expired' } }
+    );
+    const afterRelease = await callPurchase(event._id, tier._id, buyer);
+    assert.equal(afterRelease.statusCode, 201);
+});
+
+test('ticket purchase route is rate limited before the handler', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../src/routes/foodfest/user.routes.js', import.meta.url), 'utf8');
+    assert.match(
+        src,
+        /router\.post\('\/tickets\/purchase',\s*isLoggedin,\s*rateLimiter,/,
+        'ticket purchase must sit behind the account-keyed payment rate limiter'
+    );
 });

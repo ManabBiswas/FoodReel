@@ -461,7 +461,7 @@ The route files under `server/src/routes/` are the source of truth for the API. 
 #### Food Fest
 - `GET /api/foodfest/user/tickets` / `GET /api/foodfest/user/events` - Tickets and events
 - `POST /api/foodfest/organizer/event` - Create/manage events (organizer)
-- `GET /api/foodfest/gate/...` - Gate scanning and check-in (QR)
+- `POST /api/foodfest/gate/...` and `/api/foodfest/organizer/gate/...` - Gate scanning and check-in (QR; admins, event organizers and organizer-assigned gate volunteers)
 - `GET /api/foodfest/partner/stall-applications` - Stall applications (partner)
 - See `server/src/routes/foodfest/` for the full surface.
 
@@ -503,7 +503,7 @@ I build and ship full-stack web applications — not presentations about them. T
 
 ### High priority — audit round 2 remaining
 
-- [ ] Finish Bucket A: reject stall approvals on dead events, ticket-purchase rate limit + pending cap, admin `super`/`gate` role split
+- [x] Finish Bucket A: reject stall approvals on dead events, ticket-purchase rate limit + pending cap, single admin role (per-event organizer/co-organizer/gate-staff delegation, no admin sub-roles)
 - [ ] Finish Bucket B races: cart checkout claim/clear, gateway-order reuse + claim ownership, webhook ledger `processing` lease, coupon consume/release, FoodFest ticket/stall refund + slot/status races, stall deadline grace, refund sweeper rotation
 - [ ] Smaller hardening: missing payment/refund indexes, bad-input 400s, `addToCart` `isActive`, startup `RAZORPAY_WEBHOOK_SECRET`, `/health` 503 on Mongo down
 

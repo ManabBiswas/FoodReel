@@ -22,6 +22,7 @@ import {
   PlayCircle,
   Flag,
   Ban,
+  QrCode,
   Store
 } from 'lucide-react'
 import Navbar from '../../Components/Navbar'
@@ -30,6 +31,8 @@ import ErrorBoundary from '../../Components/ErrorBoundary'
 import ScrambleNumber from '../../Components/ScrambleNumber'
 import TierManager from '../../Components/organizer/TierManager'
 import ZoneManager from '../../Components/organizer/ZoneManager'
+import GateScanner from '../../Components/organizer/GateScanner'
+import GateStaffManager from '../../Components/organizer/GateStaffManager'
 import StallManager from '../../Components/organizer/StallManager'
 import EventSettingsForm from '../../Components/organizer/EventSettingsForm'
 import { showSuccess, showError, showWarning } from '../../utils/toast'
@@ -41,6 +44,7 @@ import {
 } from '../../utils/foodfest'
 import { API_ENDPOINTS } from '../../config/Api'
 import { useEventSocket } from '../../hooks/useEventSocket'
+import { useAuth } from '../../hooks/useAuth'
 
 const EVENT_STATUS_META = {
   draft: { label: 'Draft', bg: 'rgba(148,163,184,0.18)', color: '#475569' },
@@ -54,6 +58,7 @@ const SECTIONS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'tickets', label: 'Ticket tiers', icon: Ticket },
   { id: 'zones', label: 'Zones', icon: DoorOpen },
+  { id: 'gate', label: 'Gate', icon: QrCode },
   { id: 'stalls', label: 'Stalls', icon: Store },
   { id: 'attendees', label: 'Attendees', icon: Users },
   { id: 'settings', label: 'Settings', icon: Settings }
@@ -99,6 +104,7 @@ const StatCard = ({ icon, label, value, accent, prefix = '' }) => (
 )
 
 const OrganizerDashboard = () => {
+  const { currentUser } = useAuth()
   const [searchParams] = useSearchParams()
   const requestedEvent = searchParams.get('event')
 
@@ -370,6 +376,7 @@ const OrganizerDashboard = () => {
   }
 
   const summary = detail?.summary || {}
+  const isEventCreator = Boolean(detail?.event) && String(detail.event.organizer) === String(currentUser?._id)
 
   return (
     <div className="min-h-screen" style={{ background: 'var(--color-background-light)' }}>
@@ -415,12 +422,12 @@ const OrganizerDashboard = () => {
         <ErrorBoundary>
           {eventsLoading ? (
             <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
-              <div className="h-64 animate-pulse rounded-2xl bg-[var(--color-border-light)]" />
-              <div className="h-96 animate-pulse rounded-2xl bg-[var(--color-border-light)]" />
+              <div className="h-64 animate-pulse rounded-2xl bg-border-light" />
+              <div className="h-96 animate-pulse rounded-2xl bg-border-light" />
             </div>
           ) : events.length === 0 ? (
             <div
-              className="panel-enter rounded-[28px] p-10 text-center sk-surface"
+              className="panel-enter rounded-xl p-10 text-center sk-surface"
             >
               <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-[#ffe8cc]">
                 <Sparkles className="h-8 w-8" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
@@ -433,7 +440,7 @@ const OrganizerDashboard = () => {
               </p>
               <Link
                 to="/events/host"
-                className="pressable hover-gated mt-6 inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-3 font-sans text-sm font-bold text-[#1a1208]"
+                className="pressable hover-gated mt-6 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 font-sans text-sm font-bold text-[#1a1208]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" /> Propose an event
               </Link>
@@ -510,7 +517,7 @@ const OrganizerDashboard = () => {
                     ) : null}
                   </div>
                 ) : detailLoading && !detail ? (
-                  <div className="h-96 animate-pulse rounded-2xl bg-[var(--color-border-light)]" />
+                  <div className="h-96 animate-pulse rounded-2xl bg-border-light" />
                 ) : !detail ? (
                   <div
                     className="rounded-2xl p-8 text-center"
@@ -531,7 +538,7 @@ const OrganizerDashboard = () => {
                 ) : (
                   <div className="space-y-5">
                     <div
-                      className="org-panel rounded-[28px] p-5 sk-surface"
+                      className="org-panel rounded-xl p-5 sk-surface"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
@@ -571,7 +578,7 @@ const OrganizerDashboard = () => {
                               type="button"
                               onClick={() => runLifecycle('publish')}
                               disabled={busyAction !== null}
-                              className="pressable inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 font-sans text-sm font-bold text-[#1a1208] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="pressable inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 font-sans text-sm font-bold text-[#1a1208] disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               {busyAction === 'publish' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <PlayCircle className="h-4 w-4" aria-hidden="true" />}
                               Publish
@@ -588,18 +595,18 @@ const OrganizerDashboard = () => {
                               Go live
                             </button>
                           )}
-                          {(detail.event.status === 'published' || detail.event.status === 'live') && (
+                          {isEventCreator && (detail.event.status === 'published' || detail.event.status === 'live') && (
                             <button
                               type="button"
                               onClick={() => runLifecycle('complete')}
                               disabled={busyAction !== null}
-                              className="pressable inline-flex items-center gap-2 rounded-xl border border-[var(--color-border-medium)] bg-white px-4 py-2.5 font-sans text-sm font-bold text-[var(--color-text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="pressable inline-flex items-center gap-2 rounded-xl border border-border-medium bg-white px-4 py-2.5 font-sans text-sm font-bold text-text-muted disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               {busyAction === 'complete' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Flag className="h-4 w-4" aria-hidden="true" />}
                               Complete
                             </button>
                           )}
-                          {(detail.event.status === 'published' || detail.event.status === 'live') && (
+                          {isEventCreator && (detail.event.status === 'published' || detail.event.status === 'live') && (
                             <button
                               type="button"
                               onClick={() => runLifecycle('cancel')}
@@ -618,11 +625,11 @@ const OrganizerDashboard = () => {
                       ref={sectionBarRef}
                       role="tablist"
                       aria-label="Event sections"
-                      className="relative flex flex-wrap gap-1 rounded-2xl border border-[var(--color-border-light)] bg-white/70 p-1 backdrop-blur"
+                      className="relative flex flex-wrap gap-1 rounded-2xl border border-border-light bg-white/70 p-1 backdrop-blur"
                     >
                       <div
                         aria-hidden="true"
-                        className="tab-slide pointer-events-none absolute left-0 top-0 rounded-xl bg-[var(--color-primary)]"
+                        className="tab-slide pointer-events-none absolute left-0 top-0 rounded-xl bg-primary"
                         style={{
                           width: sectionIndicator.width,
                           height: sectionIndicator.height,
@@ -645,7 +652,7 @@ const OrganizerDashboard = () => {
                             className={`pressable relative z-10 inline-flex items-center gap-2 rounded-xl px-3 py-2 font-sans text-sm font-bold cursor-pointer ${
                               active
                                 ? showFallbackFill
-                                  ? 'bg-[var(--color-primary)]'
+                                  ? 'bg-primary'
                                   : ''
                                 : 'hover:bg-[#fff3e6]'
                             }`}
@@ -664,7 +671,9 @@ const OrganizerDashboard = () => {
                       <div className="space-y-4">
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                           <StatCard icon={TicketCheck} label="Sold" value={summary.sold ?? 0} accent />
-                          <StatCard icon={IndianRupee} label="Revenue" value={summary.revenue ?? 0} prefix="₹" accent />
+                          {summary.revenue !== undefined && (
+                            <StatCard icon={IndianRupee} label="Revenue" value={summary.revenue} prefix="₹" accent />
+                          )}
                           <StatCard icon={Users} label="Checked in" value={summary.checkedIn ?? 0} />
                           <StatCard icon={Ticket} label="Capacity" value={summary.capacity ?? 0} />
                         </div>
@@ -694,18 +703,22 @@ const OrganizerDashboard = () => {
                                 <dt style={{ color: 'var(--color-text-muted)' }}>Reserved seats</dt>
                                 <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>{summary.reserved ?? 0}</dd>
                               </div>
-                              <div className="flex justify-between gap-3">
-                                <dt style={{ color: 'var(--color-text-muted)' }}>Held in escrow</dt>
-                                <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>
-                                  ₹{((summary.escrow?.heldPaise ?? 0) / 100).toLocaleString('en-IN')}
-                                </dd>
-                              </div>
-                              <div className="flex justify-between gap-3">
-                                <dt style={{ color: 'var(--color-text-muted)' }}>Releasable</dt>
-                                <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>
-                                  ₹{((summary.escrow?.releasablePaise ?? 0) / 100).toLocaleString('en-IN')}
-                                </dd>
-                              </div>
+                              {summary.escrow && (
+                                <>
+                                  <div className="flex justify-between gap-3">
+                                    <dt style={{ color: 'var(--color-text-muted)' }}>Held in escrow</dt>
+                                    <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>
+                                      ₹{((summary.escrow.heldPaise ?? 0) / 100).toLocaleString('en-IN')}
+                                    </dd>
+                                  </div>
+                                  <div className="flex justify-between gap-3">
+                                    <dt style={{ color: 'var(--color-text-muted)' }}>Releasable</dt>
+                                    <dd className="font-bold" style={{ color: 'var(--color-text-base)' }}>
+                                      ₹{((summary.escrow.releasablePaise ?? 0) / 100).toLocaleString('en-IN')}
+                                    </dd>
+                                  </div>
+                                </>
+                              )}
                             </dl>
                           </div>
 
@@ -775,6 +788,24 @@ const OrganizerDashboard = () => {
                       />
                     )}
 
+                    {activeSection === 'gate' && (
+                      <div className="space-y-5">
+                        <GateStaffManager
+                          key={`gate-staff-${detail.event._id}`}
+                          eventId={detail.event._id}
+                          gateStaff={detail.event.gateStaff || []}
+                          disabled={['completed', 'cancelled'].includes(detail.event.status)}
+                          onChanged={() => loadDetail(selectedId, { silent: true })}
+                        />
+                        <GateScanner
+                          key={`gate-scanner-${detail.event._id}`}
+                          eventStatus={detail.event.status}
+                          zones={detail.zones}
+                          onChanged={() => loadDetail(selectedId, { silent: true })}
+                        />
+                      </div>
+                    )}
+
                     {activeSection === 'stalls' && (
                       <StallManager
                         eventId={detail.event._id}
@@ -784,7 +815,7 @@ const OrganizerDashboard = () => {
 
                     {activeSection === 'attendees' && (
                       <div
-                        className="org-panel rounded-[28px] p-5 sk-surface"
+                        className="org-panel rounded-xl p-5 sk-surface"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div>
@@ -800,7 +831,7 @@ const OrganizerDashboard = () => {
                               value={ticketFilter}
                               onChange={(event) => setTicketFilter(event.target.value)}
                               aria-label="Filter tickets"
-                              className="rounded-xl border border-[var(--color-border-medium)] bg-white px-3 py-2 font-sans text-sm outline-none transition-[border-color,box-shadow] duration-160 ease-out focus:border-[var(--color-primary)] focus:ring-4 focus:ring-[rgba(255,106,0,0.18)]"
+                              className="rounded-xl border border-border-medium bg-white px-3 py-2 font-sans text-sm outline-none transition-[border-color,box-shadow] duration-160 ease-out focus:border-primary focus:ring-4 focus:ring-[rgba(255,106,0,0.18)]"
                             >
                               {TICKET_FILTERS.map((option) => (
                                 <option key={option.value} value={option.value}>{option.label}</option>
@@ -819,9 +850,9 @@ const OrganizerDashboard = () => {
 
                         {ticketsLoading ? (
                           <div className="mt-4 space-y-2 animate-pulse">
-                            <div className="h-14 rounded-lg bg-[var(--color-border-light)]" />
-                            <div className="h-14 rounded-lg bg-[var(--color-border-light)]" />
-                            <div className="h-14 rounded-lg bg-[var(--color-border-light)]" />
+                            <div className="h-14 rounded-lg bg-border-light" />
+                            <div className="h-14 rounded-lg bg-border-light" />
+                            <div className="h-14 rounded-lg bg-border-light" />
                           </div>
                         ) : tickets.length === 0 ? (
                           <p className="mt-6 font-sans text-sm" style={{ color: 'var(--color-text-muted)' }}>
@@ -840,7 +871,7 @@ const OrganizerDashboard = () => {
                                       {buyerName}
                                     </p>
                                     <p className="font-sans text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                                      {buyer?.email || 'No email'} · {ticket.tierId?.name || 'Ticket'}
+                                      {[buyer?.email, ticket.tierId?.name || 'Ticket'].filter(Boolean).join(' · ')}
                                     </p>
                                   </div>
                                   <div className="flex items-center gap-3">

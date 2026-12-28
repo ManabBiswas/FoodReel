@@ -266,6 +266,15 @@ test('gate routes are rate-limited per admin after auth', () => {
     assert.match(src, /router\.post\('\/checkout', isAdmin, adminRateLimiter, checkoutTicket\)/);
 });
 
+test('organizer gate routes are rate-limited after user login', () => {
+    const src = read('src/routes/foodfest/organizer.routes.js');
+    assert.match(src, /router\.use\(isLoggedin\)/);
+    assert.match(src, /router\.post\('\/gate\/scan', adminRateLimiter, scanTicket\)/);
+    assert.match(src, /router\.post\('\/gate\/checkout', adminRateLimiter, checkoutTicket\)/);
+    assert.match(src, /router\.get\('\/gate\/events', listMyGateEvents\)/);
+    assert.match(src, /router\.put\('\/events\/:eventId\/gate-staff', updateMyGateStaff\)/);
+});
+
 test('FoodFest admin routes have a dedicated rate limiter', () => {
     const src = read('src/routes/foodfest/admin.routes.js');
     assert.match(src, /adminRateLimiter/);

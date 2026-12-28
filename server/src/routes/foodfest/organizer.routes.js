@@ -3,6 +3,8 @@ import {
     listMyEvents,
     getMyEvent,
     updateMyEvent,
+    updateMyGateStaff,
+    listMyGateEvents,
     listMyTiers,
     createMyTier,
     updateMyTier,
@@ -25,7 +27,9 @@ import {
     updateMyStallPosition,
     deleteMyStallPosition
 } from '../../controllers/foodfest/organizer.controller.js';
+import { scanTicket, checkoutTicket } from '../../controllers/foodfest/scan.gate.controller.js';
 import isLoggedin from '../../middlewares/isLoggedin.js';
+import { adminRateLimiter } from '../../middlewares/rateLimiter.js';
 import { validateParams, isObjectId } from '../../utils/validate.js';
 
 const router = express.Router();
@@ -41,6 +45,7 @@ router.use(isLoggedin);
 router.get('/events', listMyEvents);
 router.get('/events/:eventId', getMyEvent);
 router.put('/events/:eventId', updateMyEvent);
+router.put('/events/:eventId/gate-staff', updateMyGateStaff);
 router.get('/events/:eventId/summary', getMyEventSummary);
 router.get('/events/:eventId/escrow', eventIdParams, getMyEventEscrow);
 
@@ -58,6 +63,11 @@ router.delete('/zones/:zoneId', deleteMyZone);
 
 // Ticket sales / attendees
 router.get('/events/:eventId/tickets', listMyEventTickets);
+
+// Gate scanning for the organizer's own live event or an assigned gate-staff event
+router.get('/gate/events', listMyGateEvents);
+router.post('/gate/scan', adminRateLimiter, scanTicket);
+router.post('/gate/checkout', adminRateLimiter, checkoutTicket);
 
 // Stall applications for this event
 router.get('/events/:eventId/stalls', listMyStalls);

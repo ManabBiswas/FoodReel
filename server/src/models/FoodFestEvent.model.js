@@ -94,10 +94,15 @@ const foodFestEventSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User'
     }],
+    // Users (volunteer) assigned to scan/checkout tickets at the gate for this event.
+    gateStaff: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+    }],
     // A user-hosted event only becomes manageable by its organizer after an
     // admin grants access. Approval grants it automatically; an admin can
     // revoke or restore it later from the Events tab.
-    organizerAccess: { // TODO: for multiple organizers with role base
+    organizerAccess: {
         type: Boolean,
         default: false
     },

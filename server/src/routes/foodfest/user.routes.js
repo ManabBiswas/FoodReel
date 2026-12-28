@@ -34,7 +34,7 @@ router.post('/proposals', isLoggedin, createUserProposal);
 router.get('/my-proposals', isLoggedin, getMyProposals);
 
 // POST /api/foodfest/tickets/purchase  - for purchasing a ticket.
-router.post('/tickets/purchase', isLoggedin, validateBody({
+router.post('/tickets/purchase', isLoggedin, rateLimiter, validateBody({
     eventId: { check: isObjectId, message: 'eventId must be a valid id' },
     tierId: { check: isObjectId, message: 'tierId must be a valid id' }
 }), withIdempotency('foodfest.ticket.purchase'), purchaseTicket);

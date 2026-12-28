@@ -278,6 +278,7 @@ export const API_ENDPOINTS = {
     // Organizer (user-hosted event after admin grants access)
     organizerEvents: `${BASE_URL}/foodfest/organizer/events`,
     organizerEvent: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}`,
+    organizerGateStaff: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/gate-staff`,
     organizerEventSummary: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/summary`,
     organizerEventTiers: (eventId) => `${BASE_URL}/foodfest/organizer/events/${eventId}/tiers`,
     organizerTier: (tierId) => `${BASE_URL}/foodfest/organizer/tiers/${tierId}`,
@@ -301,9 +302,12 @@ export const API_ENDPOINTS = {
     partnerStallPaymentVerify: (stallId) => `${BASE_URL}/foodfest/partner/stalls/${stallId}/payments/verify`,
     partnerMyApplications: `${BASE_URL}/foodfest/partner/my-applications`,
 
-    // Gate (admin-only today)
+    // Gate scanning (admins on any event; organizers for their own events)
     gateScan: `${BASE_URL}/foodfest/gate/scan`,
     gateCheckout: `${BASE_URL}/foodfest/gate/checkout`,
+    organizerGateEvents: `${BASE_URL}/foodfest/organizer/gate/events`,
+    organizerGateScan: `${BASE_URL}/foodfest/organizer/gate/scan`,
+    organizerGateCheckout: `${BASE_URL}/foodfest/organizer/gate/checkout`,
   },
 
   // Contact endpoint

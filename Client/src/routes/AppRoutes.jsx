@@ -40,6 +40,7 @@ const MyTickets = lazy(() => import('../pages/User/MyTickets'))
 const StallApplications = lazy(() => import('../pages/FoodPartner/StallApplications'))
 const CreateEventProposal = lazy(() => import('../pages/User/CreateEventProposal'))
 const OrganizerDashboard = lazy(() => import('../pages/User/OrganizerDashboard'))
+const GateScannerPage = lazy(() => import('../pages/User/GateScannerPage'))
 
 // Set of paths that require authentication   
 // This is used to redirect authenticated users away from login/register pages to their intended destination or home page.    
@@ -156,6 +157,7 @@ const AppRoutes = () => {
           <Route path='/my-tickets' element={<ProtectedRoute requireAuth allowedType="user"><MyTickets /></ProtectedRoute>} />
           <Route path='/events/host' element={<ProtectedRoute requireAuth allowedType="user"><CreateEventProposal /></ProtectedRoute>} />
           <Route path='/events/organize' element={<ProtectedRoute requireAuth allowedType="user"><OrganizerDashboard /></ProtectedRoute>} />
+          <Route path='/events/gate' element={<ProtectedRoute requireAuth allowedType="user"><GateScannerPage /></ProtectedRoute>} />
 
           {/* Partner Protected Routes */}
           <Route path='/partner-dashboard' element={<ProtectedRoute requireAuth allowedType="partner"><Dashboard /></ProtectedRoute>} />

@@ -16,6 +16,7 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'organizer-test-secret';
 
 const mongoose = (await import('mongoose')).default;
 mongoose.set('strictQuery', true);
@@ -45,12 +46,16 @@ after(async () => {
 const needsDb = { skip: connected ? false : unavailableReason };
 
 const organizer = await import('../src/controllers/foodfest/organizer.controller.js');
+const { scanTicket, checkoutTicket } = await import('../src/controllers/foodfest/scan.gate.controller.js');
+const qrService = (await import('../src/services/foodfest.qr.service.js')).default;
 const { setOrganizerAccess } = await import('../src/controllers/foodfest/event.admin.controller.js');
 const FoodFestEvent = (await import('../src/models/FoodFestEvent.model.js')).default;
 const FoodFestTier = (await import('../src/models/FoodFestTier.model.js')).default;
 const FoodFestZone = (await import('../src/models/FoodFestZone.model.js')).default;
 const FoodFestTicket = (await import('../src/models/FoodFestTicket.model.js')).default;
 const FoodFestCheckIn = (await import('../src/models/FoodFestCheckIn.model.js')).default;
+const FoodFestStallApplication = (await import('../src/models/FoodFestStallApplication.model.js')).default;
+const FoodPartner = (await import('../src/models/foodPartner.Model.js')).default;
 const User = (await import('../src/models/user.Model.js')).default;
 
 if (connected) {
@@ -60,6 +65,8 @@ if (connected) {
         FoodFestZone.init(),
         FoodFestTicket.init(),
         FoodFestCheckIn.init(),
+        FoodFestStallApplication.init(),
+        FoodPartner.init(),
         User.init()
     ]);
 }
@@ -72,6 +79,7 @@ const otherUserId = new mongoose.Types.ObjectId();
 const adminId = new mongoose.Types.ObjectId();
 
 let buyerId;
+let buyerEmail;
 
 const makeEvent = (over = {}) => FoodFestEvent.create({
     name: 'Test FoodFest',
@@ -140,6 +148,8 @@ beforeEach(async () => {
         FoodFestZone.deleteMany({}),
         FoodFestTier.deleteMany({}),
         FoodFestEvent.deleteMany({}),
+        FoodFestStallApplication.deleteMany({}),
+        FoodPartner.deleteMany({}),
         User.deleteMany({})
     ]);
 
@@ -150,6 +160,7 @@ beforeEach(async () => {
         password: 'not-used-in-tests'
     });
     buyerId = buyer._id;
+    buyerEmail = buyer.email;
 });
 
 test('listMyEvents returns only the user\'s own user-hosted events', needsDb, async () => {
@@ -679,4 +690,389 @@ test('admin access changes validate the event and input', needsDb, async () => {
         })).statusCode,
         404
     );
+});
+
+// Organizer routes are the only user-facing gate: these handlers receive
+// req.user (never req.admin), so drive them without the shared admin default.
+const callOrganizerGate = async (handler, { user, body = {} }) => {
+    let statusCode = 200;
+    let payload;
+    const res = {
+        status(code) { statusCode = code; return this; },
+        json(value) { payload = value; return this; }
+    };
+    await handler({ user, body, params: {} }, res);
+    return { statusCode, payload };
+};
+
+test('organizers can scan and check out tickets for their own live event', needsDb, async () => {
+    const event = await makeEvent({ status: 'live' });
+    const tier = await makeTier(event._id);
+    const zone = await makeZone(event._id, { tracksExit: true, capacity: 10 });
+    const ticket = await makeTicket(event._id, tier._id);
+    const qrToken = qrService.generateQRToken(String(ticket._id), String(event._id), event.endTime);
+
+    const admitted = await callOrganizerGate(scanTicket, {
+        user: { _id: userId },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+
+    assert.equal(admitted.statusCode, 200);
+    assert.equal(admitted.payload.admitted, true);
+    const used = await FoodFestTicket.findById(ticket._id);
+    assert.equal(used.status, 'used');
+    assert.equal(used.checkedInByModel, 'User');
+    assert.equal(String(used.checkedInBy), String(userId));
+    const admitLog = await FoodFestCheckIn.findOne({ ticketId: ticket._id, action: 'admit' });
+    assert.equal(admitLog.gateStaffModel, 'User');
+    assert.equal(String(admitLog.gateStaffId), String(userId));
+    assert.equal((await FoodFestZone.findById(zone._id)).currentCount, 1);
+
+    const checkedOut = await callOrganizerGate(checkoutTicket, {
+        user: { _id: userId },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+
+    assert.equal(checkedOut.statusCode, 200);
+    assert.equal((await FoodFestZone.findById(zone._id)).currentCount, 0);
+    const releaseLog = await FoodFestCheckIn.findOne({ ticketId: ticket._id, action: 'release' });
+    assert.equal(releaseLog.gateStaffModel, 'User');
+});
+
+test('organizers cannot scan or check out another event or after access is revoked', needsDb, async () => {
+    const event = await makeEvent({ status: 'live' });
+    const tier = await makeTier(event._id);
+    const zone = await makeZone(event._id, { tracksExit: true, capacity: 10 });
+    const ticket = await makeTicket(event._id, tier._id);
+    const qrToken = qrService.generateQRToken(String(ticket._id), String(event._id), event.endTime);
+
+    const foreignScan = await callOrganizerGate(scanTicket, {
+        user: { _id: otherUserId },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(foreignScan.statusCode, 404);
+    assert.equal((await FoodFestTicket.findById(ticket._id)).status, 'valid');
+    assert.equal(await FoodFestCheckIn.countDocuments({ eventId: event._id }), 0);
+
+    const foreignCheckout = await callOrganizerGate(checkoutTicket, {
+        user: { _id: otherUserId },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(foreignCheckout.statusCode, 404);
+
+    await FoodFestEvent.findByIdAndUpdate(event._id, { $set: { organizerAccess: false } });
+    const revokedScan = await callOrganizerGate(scanTicket, {
+        user: { _id: userId },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(revokedScan.statusCode, 403);
+    const revokedCheckout = await callOrganizerGate(checkoutTicket, {
+        user: { _id: userId },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(revokedCheckout.statusCode, 403);
+    assert.equal((await FoodFestTicket.findById(ticket._id)).status, 'valid');
+    assert.equal(await FoodFestCheckIn.countDocuments({ eventId: event._id }), 0);
+});
+
+test('organizers assign gate staff by email and list gate events for assigned users', needsDb, async () => {
+    const volunteer = await User.create({
+        firstName: 'Vikram',
+        lastName: 'Vol',
+        email: 'Volunteer@Example.com',
+        password: 'not-used-in-tests'
+    });
+    const event = await makeEvent();
+    const zone = await makeZone(event._id);
+
+    const saved = await call(organizer.updateMyGateStaff, {
+        params: { eventId: String(event._id) },
+        body: { gateStaff: ['volunteer@example.com', 'VOLUNTEER@example.com'] }
+    });
+    assert.equal(saved.statusCode, 200);
+    assert.equal(saved.payload.gateStaff.length, 1);
+    assert.equal(saved.payload.gateStaff[0].email, 'volunteer@example.com');
+
+    const stored = await FoodFestEvent.findById(event._id);
+    assert.equal(stored.gateStaff.length, 1);
+    assert.equal(String(stored.gateStaff[0]), String(volunteer._id));
+
+    const detail = await call(organizer.getMyEvent, {
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(detail.statusCode, 200);
+    assert.equal(detail.payload.event.gateStaff[0].email, 'volunteer@example.com');
+
+    const unknown = await call(organizer.updateMyGateStaff, {
+        params: { eventId: String(event._id) },
+        body: { gateStaff: ['nobody@example.com'] }
+    });
+    assert.equal(unknown.statusCode, 400);
+    assert.equal((await FoodFestEvent.findById(event._id)).gateStaff.length, 1);
+
+    const foreign = await call(organizer.updateMyGateStaff, {
+        user: { _id: otherUserId },
+        params: { eventId: String(event._id) },
+        body: { gateStaff: [] }
+    });
+    assert.equal(foreign.statusCode, 404);
+
+    const gateEvents = await call(organizer.listMyGateEvents, { user: { _id: volunteer._id } });
+    assert.equal(gateEvents.statusCode, 200);
+    assert.deepEqual(gateEvents.payload.events.map((item) => String(item._id)), [String(event._id)]);
+    assert.equal(gateEvents.payload.events[0].zones.length, 1);
+    assert.equal(gateEvents.payload.events[0].zones[0].name, zone.name);
+
+    const strangerEvents = await call(organizer.listMyGateEvents, { user: { _id: otherUserId } });
+    assert.equal(strangerEvents.statusCode, 200);
+    assert.deepEqual(strangerEvents.payload.events, []);
+
+    // Gate staff can be changed while live, but not on a closed event.
+    await FoodFestEvent.findByIdAndUpdate(event._id, { $set: { status: 'live' } });
+    const liveSaved = await call(organizer.updateMyGateStaff, {
+        params: { eventId: String(event._id) },
+        body: { gateStaff: ['volunteer@example.com'] }
+    });
+    assert.equal(liveSaved.statusCode, 200);
+    await FoodFestEvent.findByIdAndUpdate(event._id, { $set: { status: 'completed' } });
+    const closed = await call(organizer.updateMyGateStaff, {
+        params: { eventId: String(event._id) },
+        body: { gateStaff: [] }
+    });
+    assert.equal(closed.statusCode, 409);
+});
+
+test('assigned gate staff can scan and check out their event but cannot manage it or scan others', needsDb, async () => {
+    const volunteer = await User.create({
+        firstName: 'Vikram',
+        lastName: 'Vol',
+        email: 'volunteer@example.com',
+        password: 'not-used-in-tests'
+    });
+    const event = await makeEvent({ status: 'live', gateStaff: [volunteer._id] });
+    const tier = await makeTier(event._id);
+    const zone = await makeZone(event._id, { tracksExit: true, capacity: 10 });
+    const ticket = await makeTicket(event._id, tier._id);
+    const qrToken = qrService.generateQRToken(String(ticket._id), String(event._id), event.endTime);
+
+    const listed = await call(organizer.listMyEvents, { user: { _id: volunteer._id } });
+    assert.equal(listed.statusCode, 200);
+    assert.deepEqual(listed.payload.events, []);
+    const managed = await call(organizer.getMyEvent, {
+        user: { _id: volunteer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(managed.statusCode, 404);
+
+    const foreignEvent = await makeEvent({ name: 'Other live', status: 'live', organizer: otherUserId });
+    const foreignTier = await makeTier(foreignEvent._id);
+    const foreignZone = await makeZone(foreignEvent._id);
+    const foreignTicket = await makeTicket(foreignEvent._id, foreignTier._id);
+    const foreignToken = qrService.generateQRToken(
+        String(foreignTicket._id),
+        String(foreignEvent._id),
+        foreignEvent.endTime
+    );
+    const denied = await callOrganizerGate(scanTicket, {
+        user: { _id: volunteer._id },
+        body: { qrToken: foreignToken, zoneId: String(foreignZone._id) }
+    });
+    assert.equal(denied.statusCode, 404);
+    assert.equal(await FoodFestCheckIn.countDocuments({ eventId: foreignEvent._id }), 0);
+
+    const admitted = await callOrganizerGate(scanTicket, {
+        user: { _id: volunteer._id },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(admitted.statusCode, 200);
+    const used = await FoodFestTicket.findById(ticket._id);
+    assert.equal(used.status, 'used');
+    assert.equal(used.checkedInByModel, 'User');
+    assert.equal(String(used.checkedInBy), String(volunteer._id));
+    const admitLog = await FoodFestCheckIn.findOne({ ticketId: ticket._id, action: 'admit' });
+    assert.equal(admitLog.gateStaffModel, 'User');
+    assert.equal(String(admitLog.gateStaffId), String(volunteer._id));
+
+    const checkedOut = await callOrganizerGate(checkoutTicket, {
+        user: { _id: volunteer._id },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(checkedOut.statusCode, 200);
+    const releaseLog = await FoodFestCheckIn.findOne({ ticketId: ticket._id, action: 'release' });
+    assert.equal(releaseLog.gateStaffModel, 'User');
+    assert.equal(String(releaseLog.gateStaffId), String(volunteer._id));
+
+    await FoodFestEvent.findByIdAndUpdate(event._id, { $set: { organizerAccess: false } });
+    const revoked = await callOrganizerGate(scanTicket, {
+        user: { _id: volunteer._id },
+        body: { qrToken, zoneId: String(zone._id) }
+    });
+    assert.equal(revoked.statusCode, 403);
+});
+
+test('co-organizers see attendee and bid details without contact info or revenue', needsDb, async () => {
+    const coOrganizer = await User.create({
+        firstName: 'Ravi',
+        lastName: 'Kumar',
+        email: 'co-organizer@example.com',
+        password: 'not-used-in-tests'
+    });
+    const partner = await FoodPartner.create({
+        companyName: 'Chai Point',
+        email: 'partner@example.com',
+        password: 'not-used-in-tests',
+        mobile: '9876543210',
+        address: '2 Stall Street'
+    });
+    const event = await makeEvent({ coOrganizers: [coOrganizer._id] });
+    const tier = await makeTier(event._id);
+    await makeTicket(event._id, tier._id, { status: 'valid', priceAtPurchase: 500 });
+    await FoodFestStallApplication.create({
+        eventId: event._id,
+        foodPartner: partner._id,
+        proposedItems: [],
+        position: 'Gate A',
+        bidAmount: 5000,
+        status: 'pending'
+    });
+
+    const creatorTickets = await call(organizer.listMyEventTickets, {
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(creatorTickets.payload.tickets[0].user.email, buyerEmail);
+    const coTickets = await call(organizer.listMyEventTickets, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(coTickets.statusCode, 200);
+    assert.equal(coTickets.payload.tickets[0].user.email, undefined);
+    assert.equal(coTickets.payload.tickets[0].user.firstName, 'Asha');
+    assert.equal(coTickets.payload.tickets[0].status, 'valid');
+
+    const creatorStalls = await call(organizer.listMyStalls, {
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(creatorStalls.payload.stalls[0].foodPartner.email, 'partner@example.com');
+    assert.equal(creatorStalls.payload.stalls[0].foodPartner.mobile, '9876543210');
+    const coStalls = await call(organizer.listMyStalls, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(coStalls.statusCode, 200);
+    assert.equal(coStalls.payload.stalls[0].foodPartner.companyName, 'Chai Point');
+    assert.equal(coStalls.payload.stalls[0].foodPartner.email, undefined);
+    assert.equal(coStalls.payload.stalls[0].foodPartner.mobile, undefined);
+    assert.equal(coStalls.payload.stalls[0].bidAmount, 5000);
+    assert.equal(coStalls.payload.stalls[0].status, 'pending');
+    assert.equal(coStalls.payload.stalls[0].position, 'Gate A');
+
+    const emailService = (await import('../src/services/email.service.js')).default;
+    const realSendEmail = emailService.sendEmail;
+    emailService.sendEmail = async () => {};
+    let coDecision;
+    try {
+        coDecision = await call(organizer.decideMyStall, {
+            user: { _id: coOrganizer._id },
+            params: { eventId: String(event._id), appId: String(coStalls.payload.stalls[0]._id) },
+            body: { decision: 'rejected', reason: 'Menu does not fit' }
+        });
+    } finally {
+        emailService.sendEmail = realSendEmail;
+    }
+    assert.equal(coDecision.statusCode, 200);
+    assert.equal(coDecision.payload.application.foodPartner.companyName, 'Chai Point');
+    assert.equal(coDecision.payload.application.foodPartner.email, undefined);
+
+    const creatorSummary = await call(organizer.getMyEventSummary, {
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(creatorSummary.payload.summary.revenue, 500);
+    assert.ok(creatorSummary.payload.summary.escrow !== undefined);
+    const coSummary = await call(organizer.getMyEventSummary, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(coSummary.statusCode, 200);
+    assert.equal(coSummary.payload.summary.revenue, undefined);
+    assert.equal(coSummary.payload.summary.escrow, undefined);
+    assert.equal(coSummary.payload.summary.totalTickets, 1);
+
+    const coDetail = await call(organizer.getMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) }
+    });
+    assert.equal(coDetail.statusCode, 200);
+    assert.equal(coDetail.payload.summary.revenue, undefined);
+    assert.equal(coDetail.payload.summary.escrow, undefined);
+});
+
+test('co-organizers can publish and go live but only the creator can complete or cancel', needsDb, async () => {
+    const coOrganizer = await User.create({
+        firstName: 'Ravi',
+        lastName: 'Kumar',
+        email: 'co-organizer@example.com',
+        password: 'not-used-in-tests'
+    });
+    const draft = await makeEvent({ name: 'Team draft', coOrganizers: [coOrganizer._id] });
+    await makeTier(draft._id);
+
+    const published = await call(organizer.publishMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(draft._id) }
+    });
+    assert.equal(published.statusCode, 200);
+    assert.equal(published.payload.event.status, 'published');
+
+    const running = await makeEvent({
+        name: 'Team live',
+        status: 'published',
+        coOrganizers: [coOrganizer._id],
+        startTime: at(-10),
+        endTime: at(180)
+    });
+    const live = await call(organizer.goLiveMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(running._id) }
+    });
+    assert.equal(live.statusCode, 200);
+    assert.equal(live.payload.event.status, 'live');
+
+    const deniedComplete = await call(organizer.completeMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(running._id) }
+    });
+    assert.equal(deniedComplete.statusCode, 403);
+    assert.equal((await FoodFestEvent.findById(running._id)).status, 'live');
+
+    const deniedCancel = await call(organizer.cancelMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(running._id) },
+        body: { reason: 'Team decision to cancel' }
+    });
+    assert.equal(deniedCancel.statusCode, 403);
+    assert.equal((await FoodFestEvent.findById(running._id)).status, 'live');
+
+    const creatorComplete = await call(organizer.completeMyEvent, {
+        params: { eventId: String(running._id) }
+    });
+    assert.equal(creatorComplete.statusCode, 200);
+    assert.equal(creatorComplete.payload.event.status, 'completed');
+
+    const cancelTarget = await makeEvent({
+        name: 'Team cancel',
+        status: 'published',
+        coOrganizers: [coOrganizer._id]
+    });
+    const coCancel = await call(organizer.cancelMyEvent, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(cancelTarget._id) },
+        body: { reason: 'Team decision to cancel' }
+    });
+    assert.equal(coCancel.statusCode, 403);
+    const creatorCancel = await call(organizer.cancelMyEvent, {
+        params: { eventId: String(cancelTarget._id) },
+        body: { reason: 'Creator decision to cancel' }
+    });
+    assert.equal(creatorCancel.statusCode, 200);
+    assert.equal(creatorCancel.payload.event.status, 'cancelled');
 });

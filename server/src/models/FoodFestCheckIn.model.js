@@ -22,7 +22,7 @@ const foodFestCheckInSchema = new mongoose.Schema({
     },
     gateStaffModel: {
         type: String,
-        enum: ['Admin', 'FoodPartner'],
+        enum: ['Admin', 'User', 'FoodPartner'], // User as volunteer 
         required: true
     },
     action: {

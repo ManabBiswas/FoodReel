@@ -177,7 +177,7 @@ const StallManager = ({ eventId, disabled = false }) => {
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[var(--color-border-light)] bg-white p-4">
+        <div className="rounded-2xl border border-border-light bg-white p-4">
           <div className="grid gap-2 sm:grid-cols-[1fr_140px_1fr_auto]">
             <input
               value={positionForm.name}
@@ -185,7 +185,7 @@ const StallManager = ({ eventId, disabled = false }) => {
               maxLength={80}
               placeholder="Position name (e.g. Main gate)"
               aria-label="Position name"
-              className="rounded-xl border border-[var(--color-border-medium)] bg-white px-3 py-2 font-sans text-sm outline-none focus:border-[var(--color-primary)]"
+              className="rounded-xl border border-border-medium bg-white px-3 py-2 font-sans text-sm outline-none focus:border-primary"
             />
             <input
               type="number"
@@ -195,7 +195,7 @@ const StallManager = ({ eventId, disabled = false }) => {
               onChange={(e) => setPositionForm((current) => ({ ...current, price: e.target.value }))}
               placeholder="Base price"
               aria-label="Base price"
-              className="rounded-xl border border-[var(--color-border-medium)] bg-white px-3 py-2 font-sans text-sm outline-none focus:border-[var(--color-primary)]"
+              className="rounded-xl border border-border-medium bg-white px-3 py-2 font-sans text-sm outline-none focus:border-primary"
             />
             <input
               value={positionForm.description}
@@ -203,7 +203,7 @@ const StallManager = ({ eventId, disabled = false }) => {
               maxLength={300}
               placeholder="Description (optional)"
               aria-label="Position description"
-              className="rounded-xl border border-[var(--color-border-medium)] bg-white px-3 py-2 font-sans text-sm outline-none focus:border-[var(--color-primary)]"
+              className="rounded-xl border border-border-medium bg-white px-3 py-2 font-sans text-sm outline-none focus:border-primary"
             />
             <button
               type="button"
@@ -222,7 +222,7 @@ const StallManager = ({ eventId, disabled = false }) => {
               type="button"
               onClick={resetPositionForm}
               disabled={positionBusy || disabled}
-              className="mt-2 font-sans text-xs font-bold text-[var(--color-text-muted)] underline-offset-2 hover:underline"
+              className="mt-2 font-sans text-xs font-bold text-text-muted underline-offset-2 hover:underline"
             >
               Cancel editing
             </button>
@@ -237,7 +237,7 @@ const StallManager = ({ eventId, disabled = false }) => {
               {positions.map((position) => (
                 <li
                   key={position._id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border-light)] px-3 py-2"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-light px-3 py-2"
                 >
                   <div className="min-w-0">
                     <p className="font-sans text-sm font-bold" style={{ color: 'var(--color-text-base)' }}>
@@ -263,7 +263,7 @@ const StallManager = ({ eventId, disabled = false }) => {
                       onClick={() => editPosition(position)}
                       disabled={positionBusy || disabled}
                       aria-label={`Edit ${position.name}`}
-                      className="rounded-lg bg-[var(--color-surface-muted)] p-2 text-[var(--color-text-muted)] disabled:opacity-50"
+                      className="rounded-lg bg-surface-muted p-2 text-text-muted disabled:opacity-50"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -295,9 +295,9 @@ const StallManager = ({ eventId, disabled = false }) => {
         </div>
 
         {stalls.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--color-border-medium)] bg-white/60 p-6 text-center">
+          <div className="rounded-2xl border border-dashed border-border-medium bg-white/60 p-6 text-center">
             <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#ffe8cc]">
-              <Store className="h-6 w-6 text-[#e55a00]" aria-hidden="true" />
+              <Store className="h-6 w-6 text-primary-dark" aria-hidden="true" />
             </span>
             <p className="mt-3 font-serif text-lg font-bold" style={{ color: 'var(--color-text-base)' }}>
               No stall applications yet
@@ -317,7 +317,7 @@ const StallManager = ({ eventId, disabled = false }) => {
           return (
             <li
               key={stall._id}
-              className="org-stall-card rounded-2xl border border-[var(--color-border-light)] bg-white p-4"
+              className="org-stall-card rounded-2xl border border-border-light bg-white p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -345,12 +345,14 @@ const StallManager = ({ eventId, disabled = false }) => {
                   </div>
 
                   <p className="mt-1 font-sans text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                    {partner?.email}
-                    {stall.appliedAt ? ` · Applied ${new Date(stall.appliedAt).toLocaleDateString()}` : ''}
-                    {stall.proposedItems?.length ? ` · ${stall.proposedItems.length} menu item(s)` : ''}
-                    {stall.status === 'approved' && stall.ratingCount
-                      ? ` · ★ ${stall.rating} (${stall.ratingCount} review${stall.ratingCount > 1 ? 's' : ''})`
-                      : ''}
+                    {[
+                      partner?.email,
+                      stall.appliedAt ? `Applied ${new Date(stall.appliedAt).toLocaleDateString()}` : '',
+                      stall.proposedItems?.length ? `${stall.proposedItems.length} menu item(s)` : '',
+                      stall.status === 'approved' && stall.ratingCount
+                        ? `★ ${stall.rating} (${stall.ratingCount} review${stall.ratingCount > 1 ? 's' : ''})`
+                        : ''
+                    ].filter(Boolean).join(' · ')}
                   </p>
 
                   <div className="mt-2 flex flex-col gap-1 font-sans text-xs" style={{ color: 'var(--color-text-muted)' }}>
@@ -401,9 +403,9 @@ const StallManager = ({ eventId, disabled = false }) => {
               </div>
 
               {isRejecting ? (
-                <div className="mt-3 rounded-xl border border-[var(--color-border-light)] bg-[#fffafa] p-3">
+                <div className="mt-3 rounded-xl border border-border-light bg-[#fffafa] p-3">
                   <label
-                    className="mb-1.5 block font-sans text-[11px] font-bold uppercase tracking-widest text-[var(--color-text-muted)]"
+                    className="mb-1.5 block font-sans text-[11px] font-bold uppercase tracking-widest text-text-muted"
                     htmlFor={`reject-${stall._id}`}
                   >
                     Rejection reason (required)
@@ -415,7 +417,7 @@ const StallManager = ({ eventId, disabled = false }) => {
                     rows={2}
                     maxLength={500}
                     placeholder="e.g. Menu duplicates an approved stall"
-                    className="w-full resize-none rounded-lg border border-[var(--color-border-medium)] bg-white px-3 py-2 font-sans text-sm outline-none focus:border-[var(--color-primary)]"
+                    className="w-full resize-none rounded-lg border border-border-medium bg-white px-3 py-2 font-sans text-sm outline-none focus:border-primary"
                   />
                   <div className="mt-2 flex gap-2">
                     <button
@@ -434,7 +436,7 @@ const StallManager = ({ eventId, disabled = false }) => {
                         setRejectReason('')
                       }}
                       disabled={busy}
-                      className="pressable inline-flex items-center gap-1 rounded-xl border border-[var(--color-border-medium)] bg-white px-3.5 py-2 font-sans text-xs font-bold text-[var(--color-text-muted)]"
+                      className="pressable inline-flex items-center gap-1 rounded-xl border border-border-medium bg-white px-3.5 py-2 font-sans text-xs font-bold text-text-muted"
                     >
                       Cancel
                     </button>

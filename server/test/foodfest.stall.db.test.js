@@ -590,6 +590,41 @@ test('approving a paid bid after the event started is a 409 and changes nothing'
     assert.equal(storedEvent.stallPositions[0].status, 'open');
 });
 
+test('approving applications is refused for cancelled or completed events', needsDb, async () => {
+    // Free-text (legacy) application on a cancelled event.
+    const cancelledEvent = await makeEvent({ name: 'Called Off', status: 'cancelled' });
+    const legacy = await makeStall({ eventId: cancelledEvent._id, status: 'pending' });
+    let result = await decideApplication({ appId: legacy._id, decision: 'approved', actorId: userId });
+    assert.equal(result.status, 409);
+    assert.match(result.message, /cancelled/);
+    assert.equal((await FoodFestStallApplication.findById(legacy._id)).status, 'pending');
+
+    // Priced bid on a completed event: refused before the slot is claimed.
+    const completedEvent = await makeEvent({
+        name: 'Already Over',
+        status: 'completed',
+        stallPositions: [{ name: 'Gate A', price: 1000 }]
+    });
+    const pendingBid = await makeStall({
+        eventId: completedEvent._id,
+        status: 'pending',
+        positionId: completedEvent.stallPositions[0]._id,
+        position: 'Gate A',
+        bidAmount: 1000
+    });
+    result = await decideApplication({ appId: pendingBid._id, decision: 'approved', actorId: userId });
+    assert.equal(result.status, 409);
+    assert.match(result.message, /completed/);
+    assert.equal((await FoodFestStallApplication.findById(pendingBid._id)).status, 'pending');
+    const storedEvent = await FoodFestEvent.findById(completedEvent._id);
+    assert.equal(storedEvent.stallPositions[0].status, 'open');
+
+    // Rejection still works so dead applications can be cleared.
+    result = await decideApplication({ appId: legacy._id, decision: 'rejected', actorId: userId, reason: 'Event cancelled' });
+    assert.equal(result.status, 200);
+    assert.equal(result.application.status, 'rejected');
+});
+
 test('stall checkout is idempotent and tags the gateway order foodfest_stall', needsDb, async () => {
     await FoodFestEvent.findByIdAndUpdate(eventId, {
         $set: { stallPositions: [{ name: 'Gate A', price: 5000 }] }

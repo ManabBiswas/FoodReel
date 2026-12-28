@@ -30,6 +30,16 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
         return { status: 409, message: "This application has already been reviewed" };
     }
 
+    // Approvals are refused once the event is over or called off — for free and paid bids alike.
+    let event = null;
+    if (decision === 'approved') {
+        event = await FoodFestEvent.findById(application.eventId).select('status startTime').lean();
+        if (!event) return { status: 404, message: "Event not found" };
+        if (event.status === 'cancelled' || event.status === 'completed') {
+            return { status: 409, message: `Cannot approve applications for a ${event.status} event` };
+        }
+    }
+
     // A payable winning bid waits in payment_pending instead of approving outright. 
     const requiresPayment = decision === 'approved'
         && Boolean(application.positionId)
@@ -37,7 +47,6 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
     let paymentExpiresAt = null;
     if (requiresPayment) {
         const now = new Date();
-        const event = await FoodFestEvent.findById(application.eventId).select('startTime').lean();
         const startTime = event?.startTime ? new Date(event.startTime) : null;
         if (startTime && startTime <= now) {
             return { status: 409, message: "Event has already started" };
@@ -57,6 +66,7 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
         const claimed = await FoodFestEvent.findOneAndUpdate(
             {
                 _id: application.eventId,
+                status: { $nin: ['cancelled', 'completed'] },
                 stallPositions: {
                     $elemMatch: { _id: application.positionId, status: 'open' }
                 }
@@ -65,6 +75,10 @@ export const decideApplication = async ({ appId, decision, actorId, reason }) =>
             { new: true }
         );
         if (!claimed) {
+            const current = await FoodFestEvent.findById(application.eventId).select('status').lean();
+            if (current && ['cancelled', 'completed'].includes(current.status)) {
+                return { status: 409, message: `Cannot approve applications for a ${current.status} event` };
+            }
             return { status: 409, message: "This stall position is already booked" };
         }
         positionClaimed = true;

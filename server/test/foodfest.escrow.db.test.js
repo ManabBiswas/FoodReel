@@ -415,6 +415,7 @@ test('co-organizers cannot read the escrow ledger or summary totals', needsDb, a
     });
     assert.equal(summary.statusCode, 200);
     assert.equal(summary.payload.summary.escrow, undefined);
+    assert.equal(summary.payload.summary.revenue, undefined);
 });
 
 test('both escrow endpoints validate the event id and expose entries', needsDb, async () => {

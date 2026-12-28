@@ -6,6 +6,7 @@ import FoodFestCheckIn from "../../models/FoodFestCheckIn.model.js";
 import qrService from "../../services/foodfest.qr.service.js";
 import { emitZoneUpdate, emitZoneAlert } from "../../services/foodfest.socket.service.js";
 import { runWithTransaction } from "../../services/transactionSupport.js";
+import { findGateEvent } from "./organizer.controller.js";
 
 // Business exits need the transaction aborted (a claimed ticket, a decremented
 // zone), so they travel as a thrown error and are answered after the abort.
@@ -14,16 +15,27 @@ const halt = (status, payload, rejectReason) => Object.assign(
     { halt: { status, payload, rejectReason } }
 );
 
-const rejectLog = ({ ticketId, zoneId, eventId, staffId, reason }) => ({
+const rejectLog = ({ ticketId, zoneId, eventId, staffId, staffModel, reason }) => ({
     ticketId, zoneId, eventId,
-    gateStaffId: staffId, gateStaffModel: 'Admin',
+    gateStaffId: staffId, gateStaffModel: staffModel,
     action: 'reject', rejectReason: reason, timestamp: new Date()
 });
+
+// Admins scan via /foodfest/gate; organizers scan via /foodfest/organizer.
+const resolveActor = (req) => {
+    if (req.admin) return { id: req.admin._id, model: 'Admin' };
+    if (req.user) return { id: req.user._id, model: 'User' };
+    return null;
+};
 
 export const scanTicket = async (req, res) => {
     try {
         const { qrToken, zoneId } = req.body;
-        const staffId = req.admin._id;
+        const actor = resolveActor(req);
+        if (!actor) {
+            return res.status(401).json({ success: false, message: "Please login first" });
+        }
+        const staffId = actor.id;
 
         if (!qrToken || !zoneId) {
             return res.status(400).json({ success: false, message: "qrToken and zoneId are required" });
@@ -40,12 +52,21 @@ export const scanTicket = async (req, res) => {
 
         const { ticketId, eventId } = payload;
 
-        // 2. Validate Event Status
-        const event = await FoodFestEvent.findById(eventId);
+        // 2. Validate Event Status (user actors may only scan events they work the gate for)
+        let event;
+        if (actor.model === 'User') {
+            const access = await findGateEvent(actor.id, eventId);
+            if (access.status) {
+                return res.status(access.status).json({ success: false, admitted: false, message: access.message });
+            }
+            event = access.event;
+        } else {
+            event = await FoodFestEvent.findById(eventId);
+        }
         if (!event || event.status !== 'live') {
             await FoodFestCheckIn.create({
                 ticketId, zoneId, eventId,
-                gateStaffId: staffId, gateStaffModel: 'Admin',
+                gateStaffId: staffId, gateStaffModel: actor.model,
                 action: 'reject', rejectReason: 'event_not_live', timestamp: new Date()
             });
             return res.status(409).json({ 
@@ -59,7 +80,7 @@ export const scanTicket = async (req, res) => {
         if (!zone) {
             await FoodFestCheckIn.create({
                 ticketId, zoneId, eventId,
-                gateStaffId: staffId, gateStaffModel: 'Admin',
+                gateStaffId: staffId, gateStaffModel: actor.model,
                 action: 'reject', rejectReason: 'wrong_event_zone', timestamp: new Date()
             });
             return res.status(409).json({ 
@@ -82,7 +103,7 @@ export const scanTicket = async (req, res) => {
                         checkedInAt: new Date(),
                         checkedInZoneId: zoneId,
                         checkedInBy: staffId,
-                        checkedInByModel: 'Admin'
+                        checkedInByModel: actor.model
                     },
                     { session, new: true }
                 );
@@ -135,7 +156,7 @@ export const scanTicket = async (req, res) => {
                 // Log successful admission
                 await FoodFestCheckIn.create([{
                     ticketId, zoneId, eventId,
-                    gateStaffId: staffId, gateStaffModel: 'Admin',
+                    gateStaffId: staffId, gateStaffModel: actor.model,
                     action: 'admit', timestamp: new Date()
                 }], { session });
 
@@ -144,7 +165,7 @@ export const scanTicket = async (req, res) => {
         } catch (error) {
             if (!error?.halt) throw error;
             await FoodFestCheckIn.create(rejectLog({
-                ticketId, zoneId, eventId, staffId, reason: error.halt.rejectReason
+                ticketId, zoneId, eventId, staffId, staffModel: actor.model, reason: error.halt.rejectReason
             }));
             return res.status(error.halt.status).json(error.halt.payload);
         }
@@ -189,7 +210,11 @@ export const scanTicket = async (req, res) => {
 export const checkoutTicket = async (req, res) => {
     try {
         const { qrToken, zoneId } = req.body;
-        const staffId = req.admin._id;
+        const actor = resolveActor(req);
+        if (!actor) {
+            return res.status(401).json({ success: false, message: "Please login first" });
+        }
+        const staffId = actor.id;
 
         if (!qrToken || !zoneId) {
             return res.status(400).json({ success: false, message: "qrToken and zoneId are required" });
@@ -201,6 +226,13 @@ export const checkoutTicket = async (req, res) => {
         }
 
         const { ticketId, eventId } = payload;
+
+        if (actor.model === 'User') {
+            const access = await findGateEvent(actor.id, eventId);
+            if (access.status) {
+                return res.status(access.status).json({ success: false, message: access.message });
+            }
+        }
 
         let updatedZone;
         try {
@@ -244,7 +276,7 @@ export const checkoutTicket = async (req, res) => {
                 // Log checkout
                 await FoodFestCheckIn.create([{
                     ticketId, zoneId, eventId,
-                    gateStaffId: staffId, gateStaffModel: 'Admin',
+                    gateStaffId: staffId, gateStaffModel: actor.model,
                     action: 'release', timestamp: new Date()
                 }], { session });
 

@@ -61,7 +61,7 @@ const foodFestTicketSchema = new mongoose.Schema({
     },
     checkedInByModel: {
         type: String,
-        enum: ['Admin', 'FoodPartner']
+        enum: ['Admin', 'User', 'FoodPartner']  //User will be volunteer 
     },
     checkedOutAt: Date,
     checkedOutZoneId: {

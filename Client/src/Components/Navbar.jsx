@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
-import { Menu, X, User, LogOut, ChefHat, Home, Film, ShoppingBag, UserCircle, Plus, ShoppingCart, CalendarDays, Ticket, Store, Sparkles, Search } from 'lucide-react'
+import { Menu, X, User, LogOut, ChefHat, Home, Film, ShoppingBag, UserCircle, Plus, ShoppingCart, CalendarDays, Ticket, Store, Sparkles, Search, QrCode } from 'lucide-react'
 import Logo from '../assets/logo.png'
 
 const Navbar = () => {
@@ -96,6 +96,7 @@ const Navbar = () => {
                 <NavLink to="/order/history"  icon={<ShoppingBag  className="w-4 h-4" />} label="Orders"  isActive={isActive('/order/history')} />
                 <NavLink to="/my-tickets"     icon={<Ticket       className="w-4 h-4" />} label="Tickets" isActive={isActive('/my-tickets')} />
                 <NavLink to="/events/organize" icon={<Sparkles     className="w-4 h-4" />} label="Organize" isActive={isActive('/events/organize')} />
+                <NavLink to="/events/gate"     icon={<QrCode       className="w-4 h-4" />} label="Gate"     isActive={isActive('/events/gate')} />
                 <NavLink to="/cart"           icon={<ShoppingCart className="w-4 h-4" />} label="Cart"    isActive={isActive('/cart')} />
                 <NavLink to="/profile"        icon={<UserCircle   className="w-4 h-4" />} label="Profile" isActive={isActive('/profile')} />
               </>
@@ -185,6 +186,7 @@ const Navbar = () => {
                 <MobileLink to="/order/history" icon={<ShoppingBag  className="w-5 h-5" />} label="My Orders"   isActive={isActive('/order/history')} />
                 <MobileLink to="/my-tickets"    icon={<Ticket       className="w-5 h-5" />} label="My Tickets"  isActive={isActive('/my-tickets')} />
                 <MobileLink to="/events/organize" icon={<Sparkles    className="w-5 h-5" />} label="Organizer Studio" isActive={isActive('/events/organize')} />
+                <MobileLink to="/events/gate"     icon={<QrCode      className="w-5 h-5" />} label="Gate Scanner"   isActive={isActive('/events/gate')} />
                 <MobileLink to="/cart"          icon={<ShoppingCart className="w-5 h-5" />} label="Cart"        isActive={isActive('/cart')} />
                 <MobileLink to="/profile"       icon={<UserCircle   className="w-5 h-5" />} label="Profile"     isActive={isActive('/profile')} />
               </>
