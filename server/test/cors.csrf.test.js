@@ -135,7 +135,7 @@ test('GET requests are exempt from the origin gate', async () => {
     headers: { Origin: 'https://evil.example' },
   });
 
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 503, 'GET reaches the handler (no DB in tests) instead of being blocked');
 });
 
 test('Razorpay webhook route is exempt (server-to-server, HMAC-authenticated)', async () => {

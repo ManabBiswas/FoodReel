@@ -10,6 +10,7 @@
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -192,6 +193,38 @@ test('server.js connects to the DB before it starts listening', () => {
     const connectAt = src.indexOf('await connectDB()');
     assert.ok(connectAt > -1, 'connect is awaited at boot');
     assert.ok(connectAt < src.indexOf('httpServer.listen('), 'connect happens before listen');
+});
+
+test('production startup exits when RAZORPAY_WEBHOOK_SECRET is missing', () => {
+    const env = {
+        ...process.env,
+        NODE_ENV: 'production',
+        DOTENV_CONFIG_PATH: path.join(ROOT, '.env.__missing__'),
+        DOTENV_CONFIG_QUIET: 'true',
+        MONGODB_URL: 'mongodb://127.0.0.1:1/unused',
+        JWT_SECRET: 'test-secret',
+        FRONTEND_URL: 'https://foodreel.test',
+        EMAIL_SERVICE: 'gmail',
+        EMAIL_USER: 'test@example.com',
+        EMAIL_PASS: 'x',
+        RAZORPAY_KEY_ID: 'rzp_test',
+        RAZORPAY_KEY_SECRET: 'x',
+        IMAGEKIT_PUBLIC_KEY: 'x',
+        IMAGEKIT_PRIVATE_KEY: 'x',
+        IMAGEKIT_URL_ENDPOINT: 'https://ik.test',
+    };
+    delete env.RAZORPAY_WEBHOOK_SECRET;
+
+    const result = spawnSync(process.execPath, ['server.js'], {
+        cwd: ROOT,
+        env,
+        encoding: 'utf8',
+        timeout: 15000,
+    });
+
+    assert.equal(result.status, 1, `expected clean exit, got ${result.status}: ${result.stderr}`);
+    assert.match(result.stderr, /RAZORPAY_WEBHOOK_SECRET/);
+    assert.match(result.stderr, /Missing required environment variables/);
 });
 
 // ---------- Batch 2: cancelled orders are not payable ----------

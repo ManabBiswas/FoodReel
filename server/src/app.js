@@ -153,7 +153,7 @@ app.get('/health', async (req, res) => {
     }
     healthCache = { at: now, mongo: mongoUp };
   }
-  res.status(200).json({
+  res.status(healthCache.mongo ? 200 : 503).json({
     status: healthCache.mongo ? 'ok' : 'degraded',
     mongo: healthCache.mongo ? 'up' : 'down',
     timestamp: new Date().toISOString(),

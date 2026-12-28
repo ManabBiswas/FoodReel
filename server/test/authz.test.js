@@ -137,9 +137,10 @@ test(`unauthenticated requests get 401 on ${protectedRoutes.length} protected ro
   );
 });
 
-test('unauthenticated health check still answers (liveness must not require auth)', async () => {
+test('unauthenticated health check reports 503 when Mongo is down (not 401)', async () => {
   const res = await request({ method: 'GET', path: '/health' });
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 503);
   const body = JSON.parse(res.body);
-  assert.ok(body.status === 'ok' || body.status === 'degraded');
+  assert.equal(body.status, 'degraded');
+  assert.equal(body.mongo, 'down');
 });

@@ -23,7 +23,8 @@ const requiredEnvVars = [
     'RAZORPAY_KEY_SECRET',
     'IMAGEKIT_PUBLIC_KEY',
     'IMAGEKIT_PRIVATE_KEY',
-    'IMAGEKIT_URL_ENDPOINT'
+    'IMAGEKIT_URL_ENDPOINT',
+    ...(process.env.NODE_ENV === 'production' ? ['RAZORPAY_WEBHOOK_SECRET'] : [])
 ];
 
 const missingVars = requiredEnvVars.filter(varName => !process.env[varName]);
