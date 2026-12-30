@@ -24,12 +24,12 @@ const ReviewsTab = ({ navigate, setError, setConfirmAction, onDataChanged }) => 
 
   useEffect(() => { fetchReviews(page) }, [page, fetchReviews])
 
-  const deleteReview = async (id) => {
+  const deleteReview = async (id, note) => {
     try {
-      await axios.delete(API_ENDPOINTS.admin.deleteReview(id), axiosConfig)
+      await axios.delete(API_ENDPOINTS.admin.deleteReview(id), { ...axiosConfig, data: { note } })
       setReviews(prev => prev.filter(r => r._id !== id))
       onDataChanged?.()
-    } catch { setError('Failed to delete review') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to delete review') }
   }
 
   return (
@@ -49,7 +49,7 @@ const ReviewsTab = ({ navigate, setError, setConfirmAction, onDataChanged }) => 
                     <p style={{ fontSize: 11, color: 'var(--text3)', margin: '2px 0 0' }}>{new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
                   </div>
                 </div>
-                <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: 'Delete this review?', fn: () => deleteReview(r._id) })}>
+                <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: 'Delete this review?', confirmLabel: 'Delete', fn: (note) => deleteReview(r._id, note) })}>
                   <Trash2 style={{ width: 13, height: 13 }} />
                 </button>
               </div>

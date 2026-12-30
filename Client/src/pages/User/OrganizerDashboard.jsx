@@ -790,13 +790,15 @@ const OrganizerDashboard = () => {
 
                     {activeSection === 'gate' && (
                       <div className="space-y-5">
-                        <GateStaffManager
-                          key={`gate-staff-${detail.event._id}`}
-                          eventId={detail.event._id}
-                          gateStaff={detail.event.gateStaff || []}
-                          disabled={['completed', 'cancelled'].includes(detail.event.status)}
-                          onChanged={() => loadDetail(selectedId, { silent: true })}
-                        />
+                        {isEventCreator && (
+                          <GateStaffManager
+                            key={`gate-staff-${detail.event._id}`}
+                            eventId={detail.event._id}
+                            gateStaff={detail.event.gateStaff || []}
+                            disabled={['completed', 'cancelled'].includes(detail.event.status)}
+                            onChanged={() => loadDetail(selectedId, { silent: true })}
+                          />
+                        )}
                         <GateScanner
                           key={`gate-scanner-${detail.event._id}`}
                           eventStatus={detail.event.status}

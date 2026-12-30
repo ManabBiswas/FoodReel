@@ -28,25 +28,25 @@ const PartnersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) =>
 
   const handleSearch = () => { setPage(1); fetchPartners(1, search) }
 
-  const toggleVerify = async (id) => {
+  const toggleVerify = async (id, note) => {
     try {
-      await axios.put(API_ENDPOINTS.admin.togglePartnerVerify(id), {}, axiosConfig)
+      await axios.put(API_ENDPOINTS.admin.togglePartnerVerify(id), { note }, axiosConfig)
       setPartners(prev => prev.map(p => p._id === id ? { ...p, verified: !p.verified } : p))
       onDataChanged?.()
-    } catch { setError('Failed to update partner') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to update partner') }
   }
 
-  const toggleBlock = async (id) => {
+  const toggleBlock = async (id, note) => {
     try {
-      await axios.put(API_ENDPOINTS.admin.togglePartnerBlock(id), {}, axiosConfig)
+      await axios.put(API_ENDPOINTS.admin.togglePartnerBlock(id), { note }, axiosConfig)
       setPartners(prev => prev.map(p => p._id === id ? { ...p, isBlocked: !p.isBlocked } : p))
       onDataChanged?.()
-    } catch { setError('Failed to update partner') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to update partner') }
   }
 
-  const deletePartner = async (id) => {
+  const deletePartner = async (id, note) => {
     try {
-      await axios.delete(API_ENDPOINTS.admin.deletePartner(id), axiosConfig)
+      await axios.delete(API_ENDPOINTS.admin.deletePartner(id), { ...axiosConfig, data: { note } })
       setPartners(prev => prev.filter(p => p._id !== id))
       onDataChanged?.()
     } catch (err) { setError(err.response?.data?.error || 'Failed to delete partner') }
@@ -84,13 +84,25 @@ const PartnersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) =>
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button className={`btn-icon ${p.verified ? 'btn-revoke' : 'btn-verify'}`} onClick={() => toggleVerify(p._id)} title={p.verified ? 'Revoke' : 'Verify'}>
+                <button className={`btn-icon ${p.verified ? 'btn-revoke' : 'btn-verify'}`}
+                  onClick={() => setConfirmAction({
+                    msg: `${p.verified ? 'Revoke verification for' : 'Verify'} "${p.companyName}"?`,
+                    confirmLabel: p.verified ? 'Revoke' : 'Verify',
+                    fn: (note) => toggleVerify(p._id, note),
+                  })}
+                  title={p.verified ? 'Revoke' : 'Verify'}>
                   {p.verified ? <ShieldOff style={{ width: 15, height: 15 }} /> : <Shield style={{ width: 15, height: 15 }} />}
                 </button>
-                <button className={`btn-icon ${p.isBlocked ? 'btn-unblock' : 'btn-block'}`} onClick={() => toggleBlock(p._id)} title={p.isBlocked ? 'Unblock' : 'Block'}>
+                <button className={`btn-icon ${p.isBlocked ? 'btn-unblock' : 'btn-block'}`}
+                  onClick={() => setConfirmAction({
+                    msg: `${p.isBlocked ? 'Unblock' : 'Block'} "${p.companyName}"?`,
+                    confirmLabel: p.isBlocked ? 'Unblock' : 'Block',
+                    fn: (note) => toggleBlock(p._id, note),
+                  })}
+                  title={p.isBlocked ? 'Unblock' : 'Block'}>
                   {p.isBlocked ? <Shield style={{ width: 15, height: 15 }} /> : <Ban style={{ width: 15, height: 15 }} />}
                 </button>
-                <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: `Delete "${p.companyName}"?`, fn: () => deletePartner(p._id) })}>
+                <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: `Delete "${p.companyName}"?`, confirmLabel: 'Delete', fn: (note) => deletePartner(p._id, note) })}>
                   <Trash2 style={{ width: 15, height: 15 }} />
                 </button>
               </div>

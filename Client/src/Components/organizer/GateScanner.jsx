@@ -28,6 +28,7 @@ const GateScanner = ({ eventStatus, zones, onChanged }) => {
   const [chosenZoneId, setChosenZoneId] = useState('')
   const [cameraOn, setCameraOn] = useState(false)
   const [cameraStarting, setCameraStarting] = useState(false)
+  const [cameraStopping, setCameraStopping] = useState(false)
   const [busy, setBusy] = useState(false)
   const [manualToken, setManualToken] = useState('')
   const [result, setResult] = useState(null)
@@ -72,6 +73,7 @@ const GateScanner = ({ eventStatus, zones, onChanged }) => {
     scannerRef.current = null
     setCameraOn(false)
     if (!scanner) return
+    setCameraStopping(true)
     try {
       await scanner.stop()
     } catch {
@@ -81,6 +83,8 @@ const GateScanner = ({ eventStatus, zones, onChanged }) => {
       scanner.clear()
     } catch {
       // reader element already removed
+    } finally {
+      if (mountedRef.current) setCameraStopping(false)
     }
   }, [])
 
@@ -128,7 +132,7 @@ const GateScanner = ({ eventStatus, zones, onChanged }) => {
   }, [])
 
   const startCamera = async () => {
-    if (!isLive || cameraStarting || cameraOn) return
+    if (!isLive || cameraStarting || cameraStopping || cameraOn) return
     if (!zoneId) {
       showError(mode === 'checkout' ? 'Choose a zone that tracks exits' : 'Add a zone to the event before scanning')
       return
@@ -264,10 +268,12 @@ const GateScanner = ({ eventStatus, zones, onChanged }) => {
         <div id={readerId} className="mx-auto w-full max-w-sm" />
         {!cameraOn && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center">
-            {cameraStarting ? (
+            {cameraStarting || cameraStopping ? (
               <>
                 <Loader2 className="h-8 w-8 animate-spin text-white/80" aria-hidden="true" />
-                <p className="font-sans text-sm text-white/80">Starting camera…</p>
+                <p className="font-sans text-sm text-white/80">
+                  {cameraStopping ? 'Stopping camera…' : 'Starting camera…'}
+                </p>
               </>
             ) : (
               <>
@@ -293,16 +299,16 @@ const GateScanner = ({ eventStatus, zones, onChanged }) => {
           <button
             type="button"
             onClick={startCamera}
-            disabled={!isLive || cameraStarting || zonesForMode.length === 0 || !zoneId}
+            disabled={!isLive || cameraStarting || cameraStopping || zonesForMode.length === 0 || !zoneId}
             className="pressable inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-sans text-sm font-bold disabled:cursor-not-allowed disabled:opacity-60"
             style={{ background: 'var(--color-primary)', color: '#fffcef' }}
           >
-            {cameraStarting ? (
+            {cameraStarting || cameraStopping ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
               <Camera className="h-4 w-4" aria-hidden="true" />
             )}
-            {cameraStarting ? 'Starting…' : 'Start camera'}
+            {cameraStopping ? 'Stopping…' : cameraStarting ? 'Starting…' : 'Start camera'}
           </button>
         )}
       </div>

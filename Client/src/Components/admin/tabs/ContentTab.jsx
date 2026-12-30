@@ -50,32 +50,32 @@ const ContentTab = ({ navigate, setError, setConfirmAction }) => {
     else fetchAds(adsPage)
   }, [subTab, foodPage, adsPage, fetchFood, fetchAds])
 
-  const approveFoodItem = async (id, approve) => {
+  const approveFoodItem = async (id, approve, note) => {
     try {
-      await axios.put(API_ENDPOINTS.admin.approveFoodItem(id), { approve }, axiosConfig)
+      await axios.put(API_ENDPOINTS.admin.approveFoodItem(id), { approve, note }, axiosConfig)
       setFoodItems(prev => prev.map(f => f._id === id ? { ...f, isActive: approve } : f))
-    } catch { setError('Failed to update food item') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to update food item') }
   }
 
-  const deleteFoodItem = async (id) => {
+  const deleteFoodItem = async (id, note) => {
     try {
-      await axios.delete(API_ENDPOINTS.admin.deleteFoodItem(id), axiosConfig)
+      await axios.delete(API_ENDPOINTS.admin.deleteFoodItem(id), { ...axiosConfig, data: { note } })
       setFoodItems(prev => prev.filter(f => f._id !== id))
-    } catch { setError('Failed to delete food item') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to delete food item') }
   }
 
-  const approveAd = async (id, approve) => {
+  const approveAd = async (id, approve, note) => {
     try {
-      await axios.put(API_ENDPOINTS.admin.approveAdvertisement(id), { approve }, axiosConfig)
+      await axios.put(API_ENDPOINTS.admin.approveAdvertisement(id), { approve, note }, axiosConfig)
       setAds(prev => prev.map(a => a._id === id ? { ...a, isActive: approve } : a))
-    } catch { setError('Failed to update advertisement') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to update advertisement') }
   }
 
-  const deleteAd = async (id) => {
+  const deleteAd = async (id, note) => {
     try {
-      await axios.delete(API_ENDPOINTS.admin.deleteAdvertisement(id), axiosConfig)
+      await axios.delete(API_ENDPOINTS.admin.deleteAdvertisement(id), { ...axiosConfig, data: { note } })
       setAds(prev => prev.filter(a => a._id !== id))
-    } catch { setError('Failed to delete advertisement') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to delete advertisement') }
   }
 
   return (
@@ -113,10 +113,17 @@ const ContentTab = ({ navigate, setError, setConfirmAction }) => {
                     </p>
                     <div style={{ display: 'flex', gap: 7 }}>
                       <button className={`tab-pill ${f.isActive ? '' : 'active'}`} style={{ padding: '5px 10px', fontSize: 11 }}
-                        onClick={() => approveFoodItem(f._id, !f.isActive)}>
+                        onClick={() => {
+                          const approve = !f.isActive
+                          setConfirmAction({
+                            msg: `${approve ? 'Approve' : 'Deactivate'} "${f.name || 'this item'}"?`,
+                            confirmLabel: approve ? 'Approve' : 'Deactivate',
+                            fn: (note) => approveFoodItem(f._id, approve, note),
+                          })
+                        }}>
                         {f.isActive ? 'Deactivate' : 'Approve'}
                       </button>
-                      <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: `Delete "${f.name || 'this item'}"?`, fn: () => deleteFoodItem(f._id) })}>
+                      <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: `Delete "${f.name || 'this item'}"?`, confirmLabel: 'Delete', fn: (note) => deleteFoodItem(f._id, note) })}>
                         <Trash2 style={{ width: 13, height: 13 }} />
                       </button>
                     </div>
@@ -155,10 +162,17 @@ const ContentTab = ({ navigate, setError, setConfirmAction }) => {
                     <p style={{ fontSize: 11, color: 'var(--text3)', margin: '0 0 12px' }}>{a.partnerId?.companyName || 'Unknown'} · {a.promoType || 'Standard'}</p>
                     <div style={{ display: 'flex', gap: 7 }}>
                       <button className={`tab-pill ${a.isActive ? '' : 'active'}`} style={{ padding: '5px 10px', fontSize: 11 }}
-                        onClick={() => approveAd(a._id, !a.isActive)}>
+                        onClick={() => {
+                          const approve = !a.isActive
+                          setConfirmAction({
+                            msg: `${approve ? 'Approve' : 'Deactivate'} "${a.name || a.title || 'this ad'}"?`,
+                            confirmLabel: approve ? 'Approve' : 'Deactivate',
+                            fn: (note) => approveAd(a._id, approve, note),
+                          })
+                        }}>
                         {a.isActive ? 'Deactivate' : 'Approve'}
                       </button>
-                      <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: 'Delete this ad?', fn: () => deleteAd(a._id) })}>
+                      <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: 'Delete this ad?', confirmLabel: 'Delete', fn: (note) => deleteAd(a._id, note) })}>
                         <Trash2 style={{ width: 13, height: 13 }} />
                       </button>
                     </div>

@@ -4,6 +4,7 @@ import { showSuccess, showError, showWarning } from '../../../utils/toast'
 import { formatDateRange } from '../../../utils/foodfest'
 import { API_ENDPOINTS } from '../../../config/Api'
 import ModalShell from '../../foodfest/ModalShell'
+import { promptAuditNote } from '../adminConstants'
 
 const STATUS_STYLES = {
   draft: { bg: 'rgba(26,18,8,0.07)', color: '#6b6460', label: 'Draft' },
@@ -59,10 +60,12 @@ const EventManagementTab = ({ setError }) => {
 
   const runAction = async (eventId, endpoint, confirmText, body = {}) => {
     if (!window.confirm(confirmText)) return
+    const note = promptAuditNote('Update event')
+    if (!note) return
 
     setBusyId(eventId)
     try {
-      const res = await axios.patch(endpoint, body, { withCredentials: true })
+      const res = await axios.patch(endpoint, { ...body, note }, { withCredentials: true })
       if (res.data?.success) {
         showSuccess(res.data.message || 'Event updated')
         if (res.data.warnings?.length) {

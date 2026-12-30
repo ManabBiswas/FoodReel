@@ -103,6 +103,15 @@ const findOwnedZone = async (userId, zoneId) => {
 
 const isEventOrganizer = (event, userId) => String(event.organizer) === String(userId);
 
+const resolveUsersByEmail = async (emails) => {
+    const escaped = emails.map((email) => email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const users = await userModel.find({
+        $or: escaped.map((email) => ({ email: { $regex: `^${email}$`, $options: 'i' } }))
+    }).select('_id email');
+    const found = new Set(users.map((user) => user.email.toLowerCase()));
+    return { users, missing: emails.filter((email) => !found.has(email)) };
+};
+
 const TICKET_FINANCIAL_FIELDS = [
     'priceAtPurchase', 'paymentDetails',
     'refundClaimedAt', 'refundId', 'refundedAt',
@@ -238,7 +247,7 @@ export const listMyGateEvents = async (req, res) => {
                 { gateStaff: req.user._id }
             ]
         })
-            .select('name status startTime endTime venue')
+            .select('name status startTime endTime venue.address venue.city')
             .sort({ startTime: 1 })
             .lean();
 
@@ -314,13 +323,7 @@ export const updateMyEvent = async (req, res) => {
             if (emails.length === 0) {
                 event.coOrganizers = [];
             } else {
-                const escaped = emails.map((email) => email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-                const users = await userModel.find({
-                    $or: escaped.map((email) => ({ email: { $regex: `^${email}$`, $options: 'i' } }))
-                }).select('_id email');
-
-                const found = new Set(users.map((user) => user.email.toLowerCase()));
-                const missing = emails.filter((email) => !found.has(email));
+                const { users, missing } = await resolveUsersByEmail(emails);
                 if (missing.length > 0) {
                     return res.status(400).json({
                         success: false,
@@ -380,6 +383,12 @@ export const updateMyGateStaff = async (req, res) => {
         if (access.status) {
             return res.status(access.status).json({ success: false, message: access.message });
         }
+        if (!isEventOrganizer(access.event, req.user._id)) {
+            return res.status(403).json({
+                success: false,
+                message: "Only the event creator can change gate staff"
+            });
+        }
         if (LOCKED_EVENT_STATUSES.includes(access.event.status)) {
             return res.status(409).json({
                 success: false,
@@ -400,13 +409,7 @@ export const updateMyGateStaff = async (req, res) => {
         if (emails.length === 0) {
             access.event.gateStaff = [];
         } else {
-            const escaped = emails.map((email) => email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-            const users = await userModel.find({
-                $or: escaped.map((email) => ({ email: { $regex: `^${email}$`, $options: 'i' } }))
-            }).select('_id email');
-
-            const found = new Set(users.map((user) => user.email.toLowerCase()));
-            const missing = emails.filter((email) => !found.has(email));
+            const { users, missing } = await resolveUsersByEmail(emails);
             if (missing.length > 0) {
                 return res.status(400).json({
                     success: false,

@@ -35,7 +35,7 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
         };
     }
 
-    const [paid, unpaid, paidStalls, expiredStalls] = await Promise.all([
+    const [paid, unpaid, paidStalls, expiredStalls, pendingStalls] = await Promise.all([
         FoodFestTicket.updateMany(
             { eventId: event._id, status: 'valid' },
             { $set: { status: 'refund_pending', cancelledAt: new Date() } }
@@ -57,6 +57,17 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
         FoodFestStallApplication.updateMany(
             { eventId: event._id, status: 'payment_pending' },
             { $set: { status: 'expired' } }
+        ),
+        FoodFestStallApplication.updateMany(
+            { eventId: event._id, status: 'pending' },
+            {
+                $set: {
+                    status: 'rejected',
+                    rejectionReason: reason
+                        ? `Event was cancelled: ${reason}`
+                        : 'Event was cancelled'
+                }
+            }
         )
     ]);
 
@@ -69,7 +80,8 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
         refunding: paid.modifiedCount,
         cancelledPending: unpaid.modifiedCount,
         refundingStalls: paidStalls.modifiedCount,
-        expiredStalls: expiredStalls.modifiedCount
+        expiredStalls: expiredStalls.modifiedCount,
+        rejectedStalls: pendingStalls.modifiedCount
     };
 };
 
@@ -80,7 +92,7 @@ export const cancelEventAndQueueRefunds = async ({ eventId, by, reason }) => {
  * Paid stalls on a completed event are NOT refunded — the stall was delivered.
  */
 export const expireEventPaymentHolds = async (eventId) => {
-    const [tickets, stalls] = await Promise.all([
+    const [tickets, stalls, pendingStalls] = await Promise.all([
         FoodFestTicket.updateMany(
             { eventId, status: 'pending_payment' },
             { $set: { status: 'cancelled', cancelledAt: new Date() } }
@@ -88,7 +100,15 @@ export const expireEventPaymentHolds = async (eventId) => {
         FoodFestStallApplication.updateMany(
             { eventId, status: 'payment_pending' },
             { $set: { status: 'expired' } }
+        ),
+        FoodFestStallApplication.updateMany(
+            { eventId, status: 'pending' },
+            { $set: { status: 'rejected', rejectionReason: 'Event has already completed' } }
         )
     ]);
-    return { cancelledTickets: tickets.modifiedCount, expiredStalls: stalls.modifiedCount };
+    return {
+        cancelledTickets: tickets.modifiedCount,
+        expiredStalls: stalls.modifiedCount,
+        rejectedStalls: pendingStalls.modifiedCount
+    };
 };

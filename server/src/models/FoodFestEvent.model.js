@@ -89,7 +89,8 @@ const foodFestEventSchema = new mongoose.Schema({
         trim: true
     },
     // Extra users who can manage the event alongside its creator. They share
-    // the same powers as the organizer; there are no role tiers yet.
+    // management powers, except creator-only actions (co-organizer list, gate
+    // staff, completing/cancelling, escrow) and organizer financial details.
     coOrganizers: [{
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User'

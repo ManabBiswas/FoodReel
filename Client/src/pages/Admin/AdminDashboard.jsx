@@ -114,7 +114,12 @@ const AdminDashboard = () => {
     <div className="admin-root">
       <AdminGlobalStyles />
       {confirmAction && (
-        <Confirm msg={confirmAction.msg} onYes={() => { confirmAction.fn(); setConfirmAction(null) }} onNo={() => setConfirmAction(null)} />
+        <Confirm
+          msg={confirmAction.msg}
+          confirmLabel={confirmAction.confirmLabel}
+          onYes={(note) => { const action = confirmAction; setConfirmAction(null); action.fn(note) }}
+          onNo={() => setConfirmAction(null)}
+        />
       )}
 
       {/* ── Mobile toggle ── */}

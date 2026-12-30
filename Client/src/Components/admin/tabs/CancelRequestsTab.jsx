@@ -32,11 +32,16 @@ const CancelRequestsTab = ({ navigate, setError, onDataChanged }) => {
   useEffect(() => { fetchRequests(page) }, [page, fetchRequests])
 
   const decide = useCallback(async (orderId, decision) => {
+    const note = (notes[orderId] || '').trim()
+    if (note.length < 3) {
+      setError('Add a note of at least 3 characters for the audit log.')
+      return
+    }
     try {
       setDeciding(`${orderId}:${decision}`)
       await axios.post(
         API_ENDPOINTS.admin.decideCancelRequest(orderId),
-        { decision, note: (notes[orderId] || '').trim() },
+        { decision, note },
         axiosConfig
       )
       setNotes(prev => ({ ...prev, [orderId]: '' }))
@@ -108,8 +113,8 @@ const CancelRequestsTab = ({ navigate, setError, onDataChanged }) => {
                 <input
                   value={notes[r.orderId] || ''}
                   onChange={e => setNotes(prev => ({ ...prev, [r.orderId]: e.target.value.slice(0, 500) }))}
-                  placeholder="Optional note for the partner…"
-                  aria-label={`Optional note for request ${String(r.orderId).slice(-8).toUpperCase()}`}
+                  placeholder="Note for the audit log (required, min 3 characters)…"
+                  aria-label={`Note for request ${String(r.orderId).slice(-8).toUpperCase()}`}
                   style={{
                     flex: 1, minWidth: 200, background: 'var(--surface)', border: '1px solid var(--border)',
                     borderRadius: 8, padding: '8px 10px', color: 'var(--text)', fontSize: 12, outline: 'none'

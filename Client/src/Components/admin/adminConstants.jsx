@@ -3,6 +3,17 @@ import { LayoutDashboard, Users, Store, FileText, ShoppingBag, Star, BarChart3, 
 export const fmtCur = n =>
   `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(n ?? 0)}`
 
+export const promptAuditNote = (actionLabel) => {
+  const raw = window.prompt(`${actionLabel} — add a short note for the audit log:`)
+  if (raw === null) return null
+  const note = raw.trim()
+  if (note.length < 3) {
+    window.alert('A note of at least 3 characters is required.')
+    return null
+  }
+  return note.slice(0, 300)
+}
+
 export const STATUS_COLORS = {
   pending:   { bg: 'rgba(255,184,0,0.15)',  text: '#b45309', dot: '#ffb800' },
   confirmed: { bg: 'rgba(255,106,0,0.12)',  text: '#e55a00', dot: '#ff6a00' },

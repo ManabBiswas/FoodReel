@@ -256,7 +256,7 @@ test('event edits are blocked once live and invalid windows are rejected', needs
     assert.match(bad.payload.message, /startTime must be before endTime/);
 });
 
-test('co-organizers can manage the event but cannot change the co-organizer list', needsDb, async () => {
+test('co-organizers can manage the event but cannot change the co-organizer list or gate staff', needsDb, async () => {
     const coOrganizer = await User.create({
         firstName: 'Ravi',
         lastName: 'Kumar',
@@ -283,6 +283,15 @@ test('co-organizers can manage the event but cannot change the co-organizer list
     });
     assert.equal(updated.statusCode, 200);
     assert.equal(updated.payload.event.stats?.totalRevenue, undefined);
+
+    const gateDenied = await call(organizer.updateMyGateStaff, {
+        user: { _id: coOrganizer._id },
+        params: { eventId: String(event._id) },
+        body: { gateStaff: ['co-organizer@example.com'] }
+    });
+    assert.equal(gateDenied.statusCode, 403);
+    assert.equal(gateDenied.payload.message, 'Only the event creator can change gate staff');
+    assert.equal((await FoodFestEvent.findById(event._id)).gateStaff.length, 0);
 
     const denied = await call(organizer.updateMyEvent, {
         user: { _id: coOrganizer._id },
@@ -823,6 +832,13 @@ test('organizers assign gate staff by email and list gate events for assigned us
     assert.deepEqual(gateEvents.payload.events.map((item) => String(item._id)), [String(event._id)]);
     assert.equal(gateEvents.payload.events[0].zones.length, 1);
     assert.equal(gateEvents.payload.events[0].zones[0].name, zone.name);
+    const gateVenue = gateEvents.payload.events[0].venue;
+    assert.equal(gateVenue.address, '1 Main Street');
+    assert.equal(gateVenue.city, 'Bengaluru');
+    assert.equal(gateVenue.gpsLoc, undefined);
+    assert.equal(gateVenue.maxCapacity, undefined);
+    assert.equal(gateVenue.latitude, undefined);
+    assert.equal(gateVenue.longitude, undefined);
 
     const strangerEvents = await call(organizer.listMyGateEvents, { user: { _id: otherUserId } });
     assert.equal(strangerEvents.statusCode, 200);

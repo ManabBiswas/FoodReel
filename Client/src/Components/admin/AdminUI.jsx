@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   AlertCircle, ChevronLeft, ChevronRight, Package,
   ArrowUpRight, TrendingDown
@@ -43,23 +43,45 @@ export const Pagination = ({ page, pages, setPage }) => pages > 1 ? (
   </div>
 ) : null
 
-export const Confirm = ({ msg, onYes, onNo }) => (
-  <div className="confirm-overlay">
-    <div className="confirm-box">
-      <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-        <AlertCircle style={{ width: 22, height: 22, color: '#dc2626' }} />
-      </div>
-      <p style={{ color: 'var(--text)', fontWeight: 600, textAlign: 'center', fontSize: 15, marginBottom: 8, fontFamily: 'var(--font-display)' }}>{msg}</p>
-      <p style={{ color: 'var(--text3)', fontSize: 12, textAlign: 'center', marginBottom: 24 }}>This action cannot be undone.</p>
-      <div style={{ display: 'flex', gap: 10 }}>
-        <button onClick={onNo} style={{ flex: 1, padding: '10px', borderRadius: 10, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text2)', cursor: 'pointer', fontWeight: 600, fontSize: 13, fontFamily: 'var(--font-body)', transition: 'all 0.2s' }}
-          onMouseEnter={e => e.target.style.background = 'rgba(26,18,8,0.06)'}
-          onMouseLeave={e => e.target.style.background = 'var(--surface2)'}>Cancel</button>
-        <button onClick={onYes} className="btn-primary" style={{ flex: 1, padding: '10px', fontSize: 13 }}>Delete</button>
+export const Confirm = ({ msg, onYes, onNo, confirmLabel = 'Confirm' }) => {
+  const [note, setNote] = useState('')
+  const [err, setErr] = useState('')
+  const submit = () => {
+    const trimmed = note.trim()
+    if (trimmed.length < 3) {
+      setErr('Add a note of at least 3 characters for the audit log.')
+      return
+    }
+    onYes(trimmed.slice(0, 300))
+  }
+  return (
+    <div className="confirm-overlay">
+      <div className="confirm-box">
+        <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+          <AlertCircle style={{ width: 22, height: 22, color: '#dc2626' }} />
+        </div>
+        <p style={{ color: 'var(--text)', fontWeight: 600, textAlign: 'center', fontSize: 15, marginBottom: 8, fontFamily: 'var(--font-display)' }}>{msg}</p>
+        <p style={{ color: 'var(--text3)', fontSize: 12, textAlign: 'center', marginBottom: 16 }}>This action is recorded in the admin audit log.</p>
+        <textarea
+          value={note}
+          onChange={e => { setNote(e.target.value); setErr('') }}
+          rows={2}
+          maxLength={300}
+          placeholder="Note for the audit log (required)"
+          aria-label="Audit note"
+          style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px', color: 'var(--text)', fontSize: 12, outline: 'none', marginBottom: 8, fontFamily: 'var(--font-body)' }}
+        />
+        {err && <p role="alert" style={{ color: '#dc2626', fontSize: 11, marginBottom: 8 }}>{err}</p>}
+        <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+          <button onClick={onNo} style={{ flex: 1, padding: '10px', borderRadius: 10, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text2)', cursor: 'pointer', fontWeight: 600, fontSize: 13, fontFamily: 'var(--font-body)', transition: 'all 0.2s' }}
+            onMouseEnter={e => e.target.style.background = 'rgba(26,18,8,0.06)'}
+            onMouseLeave={e => e.target.style.background = 'var(--surface2)'}>Cancel</button>
+          <button onClick={submit} className="btn-primary" style={{ flex: 1, padding: '10px', fontSize: 13 }}>{confirmLabel}</button>
+        </div>
       </div>
     </div>
-  </div>
-)
+  )
+}
 
 export const ChartTooltip = ({ active, payload, label, prefix = '' }) => {
   if (!active || !payload?.length) return null

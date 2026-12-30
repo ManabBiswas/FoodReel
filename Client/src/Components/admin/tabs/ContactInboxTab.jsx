@@ -3,6 +3,7 @@ import axios from 'axios'
 import { API_ENDPOINTS, axiosConfig } from '../../../config/Api'
 import { Mail, MailOpen, Send } from 'lucide-react'
 import { Spinner, Empty, Pagination } from '../AdminUI'
+import { promptAuditNote } from '../adminConstants'
 import { showSuccess, showError } from '../../../utils/toast'
 
 const PAGE_SIZE = 10
@@ -64,11 +65,13 @@ const ContactInboxTab = ({ navigate, setError, onDataChanged }) => {
   }, [messages.length, page, fetchMessages])
 
   const markRead = useCallback(async (message) => {
+    const note = promptAuditNote('Mark message as read')
+    if (!note) return
     try {
       setActingId(`read:${message._id}`)
       await axios.patch(
         API_ENDPOINTS.admin.updateContactMessageStatus(message._id),
-        { status: 'read' },
+        { status: 'read', note },
         axiosConfig
       )
       refreshAfterChange()

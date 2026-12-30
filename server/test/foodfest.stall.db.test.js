@@ -625,6 +625,45 @@ test('approving applications is refused for cancelled or completed events', need
     assert.equal(result.application.status, 'rejected');
 });
 
+test('a cancel committing between the event read and approval cannot approve a legacy bid', needsDb, async () => {
+    const dyingEvent = await makeEvent({ name: 'Racing Fest', status: 'published' });
+    const legacy = await makeStall({ eventId: dyingEvent._id, status: 'pending' });
+
+    const originalFindById = FoodFestEvent.findById;
+    let raced = false;
+    FoodFestEvent.findById = function (...args) {
+        const query = originalFindById.apply(this, args);
+        if (raced) return query;
+        raced = true;
+        const originalThen = query.then.bind(query);
+        query.then = (onFulfilled, onRejected) => originalThen(
+            async (value) => {
+                // Commit the event death after the approval read the event but
+                // before it writes the guarded update.
+                await FoodFestEvent.updateOne(
+                    { _id: dyingEvent._id },
+                    { $set: { status: 'cancelled' } }
+                );
+                return value;
+            },
+            onRejected
+        ).then(onFulfilled, onRejected);
+        return query;
+    };
+
+    let result;
+    try {
+        result = await decideApplication({ appId: legacy._id, decision: 'approved', actorId: userId });
+    } finally {
+        FoodFestEvent.findById = originalFindById;
+    }
+
+    assert.equal(result.status, 409);
+    assert.match(result.message, /cancelled/i);
+    assert.equal((await FoodFestStallApplication.findById(legacy._id)).status, 'pending');
+    assert.equal((await FoodFestEvent.findById(dyingEvent._id)).status, 'cancelled');
+});
+
 test('stall checkout is idempotent and tags the gateway order foodfest_stall', needsDb, async () => {
     await FoodFestEvent.findByIdAndUpdate(eventId, {
         $set: { stallPositions: [{ name: 'Gate A', price: 5000 }] }
@@ -831,13 +870,21 @@ test('cancelling an event queues paid stall refunds and expires unpaid holds', n
 
     const unpaidPartner = await makePartner();
     const unpaidId = await mkBid(event.stallPositions[1], unpaidPartner);
+    const pendingPartner = await makePartner();
+    const pending = await makeStall({
+        eventId, foodPartner: pendingPartner._id, status: 'pending'
+    });
 
     const cancelled = await cancelEventAndQueueRefunds({ eventId, by: 'admin', reason: 'Severe weather warning' });
     assert.equal(cancelled.ok, true);
     assert.equal(cancelled.refundingStalls, 1);
     assert.equal(cancelled.expiredStalls, 1);
+    assert.equal(cancelled.rejectedStalls, 1);
     assert.equal((await FoodFestStallApplication.findById(paidId)).status, 'refund_pending');
     assert.equal((await FoodFestStallApplication.findById(unpaidId)).status, 'expired');
+    const pendingAfterCancel = await FoodFestStallApplication.findById(pending._id);
+    assert.equal(pendingAfterCancel.status, 'rejected');
+    assert.match(pendingAfterCancel.rejectionReason, /cancelled/i);
 
     // The sweeper drains the paid stall's refund like ticket refunds.
     const refundCalls = [];
@@ -901,6 +948,11 @@ test('completing an event cancels pending tickets and expires stall holds', need
         status: 'payment_pending',
         paymentExpiresAt: new Date(Date.now() + 3600_000)
     });
+    const pendingPartner = await makePartner();
+    const pending = await makeStall({
+        foodPartner: pendingPartner._id,
+        status: 'pending'
+    });
 
     const res = await call(organizerCtrl.completeMyEvent, {
         user: { _id: userId },
@@ -910,6 +962,9 @@ test('completing an event cancels pending tickets and expires stall holds', need
 
     assert.equal((await FoodFestTicket.findById(pendingTicket._id)).status, 'cancelled');
     assert.equal((await FoodFestStallApplication.findById(stall._id)).status, 'expired');
+    const pendingAfterComplete = await FoodFestStallApplication.findById(pending._id);
+    assert.equal(pendingAfterComplete.status, 'rejected');
+    assert.match(pendingAfterComplete.rejectionReason, /completed/i);
 });
 
 test('hot payment lookups are indexed on tickets and stall applications', needsDb, async () => {

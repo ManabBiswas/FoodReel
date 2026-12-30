@@ -28,16 +28,16 @@ const UsersTab = ({ navigate, setError, setConfirmAction }) => {
 
   const handleSearch = () => { setPage(1); fetchUsers(1, search) }
 
-  const toggleBlock = async (id) => {
+  const toggleBlock = async (id, note) => {
     try {
-      await axios.put(API_ENDPOINTS.admin.toggleUserBlock(id), {}, axiosConfig)
+      await axios.put(API_ENDPOINTS.admin.toggleUserBlock(id), { note }, axiosConfig)
       setUsers(prev => prev.map(u => u._id === id ? { ...u, isBlocked: !u.isBlocked } : u))
-    } catch { setError('Failed to update user') }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to update user') }
   }
 
-  const deleteUser = async (id) => {
+  const deleteUser = async (id, note) => {
     try {
-      await axios.delete(API_ENDPOINTS.admin.deleteUser(id), axiosConfig)
+      await axios.delete(API_ENDPOINTS.admin.deleteUser(id), { ...axiosConfig, data: { note } })
       setUsers(prev => prev.filter(u => u._id !== id))
     } catch (err) { setError(err.response?.data?.error || 'Failed to delete user') }
   }
@@ -71,10 +71,19 @@ const UsersTab = ({ navigate, setError, setConfirmAction }) => {
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button className={`btn-icon ${user.isBlocked ? 'btn-unblock' : 'btn-block'}`} onClick={() => toggleBlock(user._id)} title={user.isBlocked ? 'Unblock' : 'Block'}>
+                <button className={`btn-icon ${user.isBlocked ? 'btn-unblock' : 'btn-block'}`}
+                  onClick={() => {
+                    const name = user.firstName || user.name || 'this user'
+                    setConfirmAction({
+                      msg: user.isBlocked ? `Unblock ${name}?` : `Block ${name}?`,
+                      confirmLabel: user.isBlocked ? 'Unblock' : 'Block',
+                      fn: (note) => toggleBlock(user._id, note),
+                    })
+                  }}
+                  title={user.isBlocked ? 'Unblock' : 'Block'}>
                   {user.isBlocked ? <Shield style={{ width: 15, height: 15 }} /> : <Ban style={{ width: 15, height: 15 }} />}
                 </button>
-                <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: `Delete ${user.firstName || user.name || 'this user'}?`, fn: () => deleteUser(user._id) })} title="Delete">
+                <button className="btn-icon btn-delete" onClick={() => setConfirmAction({ msg: `Delete ${user.firstName || user.name || 'this user'}?`, confirmLabel: 'Delete', fn: (note) => deleteUser(user._id, note) })} title="Delete">
                   <Trash2 style={{ width: 15, height: 15 }} />
                 </button>
               </div>

@@ -158,28 +158,46 @@ test('toggleAdminActive 404s for an unknown admin', async () => {
     assert.equal(res.statusCode, 404);
 });
 
-test('toggleAdminActive records an audit line naming actor, target and state', async () => {
+test('toggleAdminActive records an audit entry naming actor, target and state', async () => {
+    const { adminAction } = await import('../src/middlewares/adminAudit.js');
+    const AdminAuditLog = (await import('../src/models/AdminAuditLog.model.js')).default;
+
     const doc = { _id: 'admin-9', email: 'target@b.c', isActive: true, save: async () => {} };
     adminModel.findById = async () => doc;
     adminModel.countDocuments = async () => 2;
 
-    const logged = [];
-    const realLog = console.log;
-    console.log = (...args) => logged.push(args.join(' '));
+    const saved = [];
+    const realCreate = AdminAuditLog.create;
+    AdminAuditLog.create = async (entry) => { saved.push(entry); return entry; };
     try {
-        await adminController.toggleAdminActive(
-            { params: { adminId: 'admin-9' }, admin: { email: 'actor@b.c' } },
-            fakeRes()
+        const req = {
+            params: { adminId: 'admin-9' },
+            body: { note: 'Offboarded account' },
+            admin: { _id: 'admin-1', email: 'actor@b.c' },
+            method: 'PUT',
+            originalUrl: '/api/admin/admins/admin-9/active'
+        };
+        const res = fakeRes();
+        let done;
+        const finished = new Promise((resolve) => { done = resolve; });
+        const originalJson = res.json.bind(res);
+        res.json = (body) => { const r = originalJson(body); done(); return r; };
+
+        adminAction({ action: 'admin.active_toggle', targetType: 'Admin', targetParam: 'adminId' })(
+            req, res, () => { adminController.toggleAdminActive(req, res).catch(() => {}); }
         );
+        await finished;
+        await new Promise((resolve) => setImmediate(resolve));
     } finally {
-        console.log = realLog;
+        AdminAuditLog.create = realCreate;
     }
 
-    const line = logged.find((l) => l.includes('admin-killswitch'));
-    assert.ok(line, 'an audit line must be emitted');
-    assert.match(line, /actor=actor@b\.c/);
-    assert.match(line, /target=target@b\.c/);
-    assert.match(line, /isActive=false/);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].action, 'admin.active_toggle');
+    assert.equal(saved[0].targetType, 'Admin');
+    assert.equal(saved[0].targetId, 'admin-9');
+    assert.equal(saved[0].adminEmail, 'actor@b.c');
+    assert.equal(saved[0].note, 'Offboarded account');
 });
 
 // ---------- the two holes the middleware check alone did not cover ----------

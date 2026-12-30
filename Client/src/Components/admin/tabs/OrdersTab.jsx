@@ -32,11 +32,11 @@ const OrdersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) => {
   /* Cancel a stranded order (blocked partner can no longer act). Paid online
      orders auto-refund server-side; the confirm modal in the shell guards
      accidental clicks, and the refund claim is atomic against double-clicks. */
-  const cancelOrder = async (order) => {
+  const cancelOrder = async (order, note) => {
     try {
       const res = await axios.post(
         API_ENDPOINTS.admin.cancelOrder(order._id),
-        { reason: 'Cancelled by admin (partner unavailable)' },
+        { reason: note },
         axiosConfig,
       )
       setOrders((prev) => prev.filter((o) => o._id !== order._id))
@@ -81,7 +81,8 @@ const OrdersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) => {
                         aria-label={`Cancel order ${o._id?.slice(-8).toUpperCase()}`}
                         onClick={() => setConfirmAction({
                           msg: `Cancel order #${o._id?.slice(-8).toUpperCase()}? The customer gets refunded automatically if they paid online.`,
-                          fn: () => cancelOrder(o),
+                          confirmLabel: 'Cancel order',
+                          fn: (note) => cancelOrder(o, note),
                         })}
                       >
                         <Ban style={{ width: 15, height: 15 }} />

@@ -3,6 +3,7 @@ import axios from 'axios'
 import { showSuccess, showError, showWarning } from '../../../utils/toast'
 import { formatDate } from '../../../utils/foodfest'
 import { API_ENDPOINTS } from '../../../config/Api'
+import { promptAuditNote } from '../adminConstants'
 
 const EventProposalsTab = ({ setError, onDataChanged }) => {
   const [proposals, setProposals] = useState([])
@@ -33,11 +34,13 @@ const EventProposalsTab = ({ setError, onDataChanged }) => {
 
   const handleApprove = async (proposalId) => {
     if (!window.confirm('Approve this proposal? This creates a draft event and grants the user organizer access.')) return
+    const note = promptAuditNote('Approve proposal')
+    if (!note) return
 
     try {
       const res = await axios.patch(
         API_ENDPOINTS.foodfest.adminApproveProposal(proposalId),
-        {},
+        { note },
         { withCredentials: true }
       )
       if (res.data.success) {
@@ -57,11 +60,13 @@ const EventProposalsTab = ({ setError, onDataChanged }) => {
 
   const handleReject = async (proposalId) => {
     if (!window.confirm('Reject this proposal?')) return
+    const note = promptAuditNote('Reject proposal')
+    if (!note) return
 
     try {
       const res = await axios.patch(
         API_ENDPOINTS.foodfest.adminRejectProposal(proposalId),
-        {},
+        { note },
         { withCredentials: true }
       )
       if (res.data.success) {
