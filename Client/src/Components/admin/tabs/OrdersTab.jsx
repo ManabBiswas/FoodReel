@@ -36,7 +36,7 @@ const OrdersTab = ({ navigate, setError, setConfirmAction, onDataChanged }) => {
     try {
       const res = await axios.post(
         API_ENDPOINTS.admin.cancelOrder(order._id),
-        { reason: note },
+        { reason: 'Cancelled by admin (partner unavailable)', note },
         axiosConfig,
       )
       setOrders((prev) => prev.filter((o) => o._id !== order._id))

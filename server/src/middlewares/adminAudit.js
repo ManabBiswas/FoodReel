@@ -49,14 +49,14 @@ export const recordAdminAudit = async ({ req, action, targetType, targetId, note
         });
     } catch (error) {
         console.error(`[admin-audit] failed to record ${action}:`, error.message);
-        return null;
+        throw error;
     }
 };
 
 /**
  * Route guard for admin writes: requires a short note before the handler runs
  * and records the successful mutation to AdminAuditLog before the response is
- * sent. Failed/validation responses are not audited.
+ * sent. Failed/validation responses are not audited. If the audit write fails after the mutation, the response is a 500 telling the admin to check state.
  */
 export const adminAction = ({ action, targetType, targetParam, style = 'error' }) => (req, res, next) => {
     const note = pickNote(req.body);
@@ -76,8 +76,16 @@ export const adminAction = ({ action, targetType, targetParam, style = 'error' }
         const status = res.statusCode || 200;
         if (status >= 200 && status < 300 && !req.auditHandled) {
             const targetId = pickTargetId(req, body, targetParam);
-            recordAdminAudit({ req, action, targetType, targetId, note })
-                .finally(() => originalJson(body));
+            recordAdminAudit({ req, action, targetType, targetId, note }).then(
+                () => originalJson(body),
+                () => {
+                    const message = 'The change may have been applied, but the audit log could not record it. Check the current state before retrying.';
+                    res.statusCode = 500;
+                    originalJson(style === 'foodfest'
+                        ? { success: false, message }
+                        : { error: message });
+                }
+            );
             return res;
         }
         return originalJson(body);

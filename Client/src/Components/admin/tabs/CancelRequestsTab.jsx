@@ -34,7 +34,7 @@ const CancelRequestsTab = ({ navigate, setError, onDataChanged }) => {
   const decide = useCallback(async (orderId, decision) => {
     const note = (notes[orderId] || '').trim()
     if (note.length < 3) {
-      setError('Add a note of at least 3 characters for the audit log.')
+      setError('Add a note of at least 3 characters; it is shown to the partner and saved to the audit log.')
       return
     }
     try {
@@ -49,7 +49,7 @@ const CancelRequestsTab = ({ navigate, setError, onDataChanged }) => {
       fetchRequests(page)
       onDataChanged?.()
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to record the decision')
+      setError(err.response?.data?.error || err.response?.data?.message || 'Failed to record the decision')
     } finally { setDeciding(null) }
   }, [notes, page, fetchRequests, setError, onDataChanged])
 
@@ -112,9 +112,9 @@ const CancelRequestsTab = ({ navigate, setError, onDataChanged }) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
                 <input
                   value={notes[r.orderId] || ''}
-                  onChange={e => setNotes(prev => ({ ...prev, [r.orderId]: e.target.value.slice(0, 500) }))}
-                  placeholder="Note for the audit log (required, min 3 characters)…"
-                  aria-label={`Note for request ${String(r.orderId).slice(-8).toUpperCase()}`}
+                  onChange={e => setNotes(prev => ({ ...prev, [r.orderId]: e.target.value.slice(0, 300) }))}
+                  placeholder="Note shown to the partner (required, min 3 characters; also saved to audit log)…"
+                  aria-label={`Partner-visible note for request ${String(r.orderId).slice(-8).toUpperCase()}`}
                   style={{
                     flex: 1, minWidth: 200, background: 'var(--surface)', border: '1px solid var(--border)',
                     borderRadius: 8, padding: '8px 10px', color: 'var(--text)', fontSize: 12, outline: 'none'

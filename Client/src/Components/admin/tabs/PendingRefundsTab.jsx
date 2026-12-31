@@ -36,7 +36,7 @@ const PendingRefundsTab = ({ navigate, setError, onDataChanged }) => {
   const decide = useCallback(async (orderId, decision) => {
     const note = (notes[orderId] || '').trim()
     if (note.length < 3) {
-      setError('Add a note of at least 3 characters for the audit log.')
+      setError('Add a note of at least 3 characters; it is shown in order notes and saved to the audit log.')
       return
     }
     try {
@@ -52,7 +52,7 @@ const PendingRefundsTab = ({ navigate, setError, onDataChanged }) => {
       else fetchRefunds(page)
       onDataChanged?.()
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to process refund decision')
+      setError(err.response?.data?.error || err.response?.data?.message || 'Failed to process refund decision')
     } finally { setDeciding(null) }
   }, [notes, refunds.length, page, fetchRefunds, setError, onDataChanged])
 
@@ -112,8 +112,8 @@ const PendingRefundsTab = ({ navigate, setError, onDataChanged }) => {
                 <input
                   value={notes[r.orderId] || ''}
                   onChange={e => setNotes(prev => ({ ...prev, [r.orderId]: e.target.value.slice(0, 300) }))}
-                  placeholder="Note for the audit log (required, min 3 characters)…"
-                  aria-label={`Note for refund ${String(r.orderId).slice(-8).toUpperCase()}`}
+                  placeholder="Decision note (required, min 3; shown in order notes and audit log)…"
+                  aria-label={`Decision note for refund ${String(r.orderId).slice(-8).toUpperCase()}, shown in order notes`}
                   style={{
                     flex: 1, minWidth: 200, background: 'var(--surface)', border: '1px solid var(--border)',
                     borderRadius: 8, padding: '8px 10px', color: 'var(--text)', fontSize: 12, outline: 'none'

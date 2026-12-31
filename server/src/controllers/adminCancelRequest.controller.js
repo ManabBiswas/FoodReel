@@ -75,7 +75,7 @@ export const decideCancelRequest = async (req, res) => {
             });
         }
 
-        const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
+        const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
 
         const order = await orderModel.findById(orderId)
             .populate('user', 'firstName lastName email mobile')

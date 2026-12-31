@@ -156,19 +156,51 @@ test('existing reason/message text is reused as the note and the created id is t
     assert.equal(row.targetId, 'zone1');
 });
 
-test('recordAdminAudit never throws when persistence fails', async () => {
+test('recordAdminAudit rejects when persistence fails', async () => {
     const realCreate = AdminAuditLog.create;
     AdminAuditLog.create = async () => { throw new Error('db down'); };
     try {
-        const saved = await recordAdminAudit({
-            req: { method: 'PUT', params: {}, admin: { _id: 'a1' } },
-            action: 'user.block_toggle',
-            targetType: 'User',
-            targetId: 'u1',
-            note: 'Valid note'
-        });
-        assert.equal(saved, null);
+        await assert.rejects(
+            recordAdminAudit({
+                req: { method: 'PUT', params: {}, admin: { _id: 'a1' } },
+                action: 'user.block_toggle',
+                targetType: 'User',
+                targetId: 'u1',
+                note: 'Valid note'
+            }),
+            /db down/
+        );
     } finally {
         AdminAuditLog.create = realCreate;
+    }
+});
+
+test('adminAction returns 500 instead of 2xx when the audit row cannot be written', async () => {
+    const realCreate = AdminAuditLog.create;
+    AdminAuditLog.create = async () => { throw new Error('db down'); };
+    const realError = console.error;
+    console.error = () => {};
+    try {
+        const req = {
+            method: 'POST',
+            params: { userId: 'u1' },
+            body: { note: 'Customer requested account removal' },
+            admin: { _id: 'a1', email: 'actor@b.c' }
+        };
+        const res = fakeRes();
+        const finished = new Promise((resolve) => { res.finished = resolve; });
+
+        adminAction({ action: 'user.block_toggle', targetType: 'User', targetParam: 'userId' })(
+            req, res, () => { res.status(200).json({ ok: true }); }
+        );
+        const body = await finished;
+
+        assert.equal(res.statusCode, 500);
+        assert.match(body.error, /may have been applied/i);
+        assert.match(body.error, /audit log/i);
+        assert.equal(body.ok, undefined);
+    } finally {
+        AdminAuditLog.create = realCreate;
+        console.error = realError;
     }
 });
