@@ -213,7 +213,7 @@ These are the pieces I'd defend in a cold review. Each is in this repo — read 
 3. **Single-vendor rule.** All items in one order must belong to one restaurant — mixed carts and mixed-kabab orders are impossible by construction (`order.controller.js`).
 4. **Idempotency everywhere money moves.** `POST /api/cart/checkout` and payment creation run under server-side idempotency keys (`services/idempotency.js`); Razorpay webhooks are deduplicated via stored events (`paymentWebhookEvent.model.js`) so a retried ping can't double-count.
 5. **Cancellation ≠ one rule.** A user's own cancellation auto-refunds; a *partner* cancellation requires admin approval (`services/refund.policy.js`, `cancelRequest.policy.js`) — because automatic refunds for partner-driven cancels are a fraud channel.
-6. **Untrusted input by default.** `helmet`, an origin allowlist, mongo-sanitize on body/params, xss on input (passwords exempted), a coupon-attempt rate limiter, and order-availability checks — all regression-tested in `server/test/` (531 tests passing).
+6. **Untrusted input by default.** `helmet`, an origin allowlist, mongo-sanitize on body/params, xss on input (passwords exempted), a coupon-attempt rate limiter, and order-availability checks — all regression-tested in `server/test/` (645 tests passing).
 7. **Indian phone numbers, one truth.** Delivery addresses require a 10-digit Indian mobile (`^[6-9]\d{9}$`); `+91` / leading `0` on input are normalized to 10 digits before storage (`user.controller.js`). Saved cards re-validate.
 8. **Realtime without fragility.** Socket.IO rooms keyed `event:<eventId>` serve food fest events; a boot-time ticket sweeper expires abandoned tickets without waiting for a cron (`foodfest.socket.service.js`, `foodfest.sweeper.js`).
 9. **Startup that fails loud.** Missing required env → the process exits before listening; `/health` reports Mongo state; SIGTERM triggers a bounded graceful shutdown.
@@ -459,7 +459,7 @@ The route files under `server/src/routes/` are the source of truth for the API. 
 - `DELETE /api/advertisement/:id` - Delete advertisement (partner only)
 
 #### Food Fest
-- `GET /api/foodfest/user/tickets` / `GET /api/foodfest/user/events` - Tickets and events
+- `GET /api/foodfest/user/my-tickets` / `GET /api/foodfest/user/events` - Tickets and events
 - `POST /api/foodfest/organizer/event` - Create/manage events (organizer)
 - `POST /api/foodfest/gate/...` and `/api/foodfest/organizer/gate/...` - Gate scanning and check-in (QR; admins, event organizers and organizer-assigned gate volunteers)
 - `GET /api/foodfest/partner/stall-applications` - Stall applications (partner)
@@ -496,46 +496,6 @@ I build and ship full-stack web applications — not presentations about them. T
 - Ongoing collaboration on your codebase or hand-off with documentation
 
 **How to reach me:** use the contact form on the [live site](https://foodreel-watch.netlify.app/contact-us). Tell me what you're building, who it's for, and when you'd like to launch; I'll reply by email with what I can do, what I'd need first, and a realistic timeline. If you'd like to evaluate me before that, the fastest route is the [Anatomy of the tricky parts](#anatomy-of-the-tricky-parts) section above — then pick any file in `server/src/services/` and read it.
-
-**For future collaborators / contributors:** the [Next steps / TODO](#next-steps--todo) section tracks what is done, blocked and next. Open an issue before large changes; for small fixes, a PR with a clear description is fine.
-
-## Next steps / TODO
-
-### High priority — audit round 2 remaining
-
-- [x] Finish Bucket A: reject stall approvals on dead events, ticket-purchase rate limit + pending cap, single admin role (per-event organizer/co-organizer/gate-staff delegation, no admin sub-roles)
-- [ ] Finish Bucket B races: cart checkout claim/clear, gateway-order reuse + claim ownership, webhook ledger `processing` lease, coupon consume/release, FoodFest ticket/stall refund + slot/status races, stall deadline grace, refund sweeper rotation
-- [ ] Smaller hardening: missing payment/refund indexes, bad-input 400s, `addToCart` `isActive`, startup `RAZORPAY_WEBHOOK_SECRET`, `/health` 503 on Mongo down
-
-### High priority — launch ops
-
-- [ ] Razorpay sandbox round-trip (needs test-mode credentials)
-- [ ] Migration plan: production Atlas traffic; whether orders/payments move or launch fresh
-- [ ] Verify SMTP end-to-end
-
-### Medium priority (enhancements)
-
-- Add pagination and infinite scroll to more feeds (reel feed already uses it)
-- Order confirmation receipt download (jsPDF) and delivery timeline
-- Add WhatsApp/SMS updates for delivery status
-- Admin dashboard visual verification (needs admin credentials)
-
-### Low priority (future features)
-
-- Search service with cuisine/location/rating filters (server-side)
-- Recommendation engine
-- PWA / offline receipts
-
-### Current status
-
-- **Completed:** coupon system end-to-end (cart + reel quick checkout), address-phone validation, partner min-order-value and scoped coupons, reel order flow, FoodFest tickets/stall applications/escrow ledger, admin/partner dashboard theme, full test suite (619 tests / 51 suites), CI pipeline
-- **Completed:** COD and Razorpay consumption of coupons, immutable order snapshots, redemption release on cancellation
-- **Completed:** server-backed food search, stall display with reviews/upvotes, realtime event socket layer, multi-organizer co-organizers
-- **Completed (audit round 2):** admin refund decision + conditional reject, refund recovery status, webhook `order.paid`/rejected-capture/`payment.failed` fixes, cancel-vs-payment race pinning, `cancel_requested` payment guard, profile-picture ImageKit upload, password-change session reissue, mixed-case email normalization, public partner-email and FoodFest GPS/tier-id leak fixes, verified-purchase order item/partner check, daily keep-warm workflow
-- **In progress:** none
-- **Next:** Bucket A (3 items) then Bucket B (12 items) from the audit checklist
-- **Blocked:** Razorpay live round-trip (credentials), production migration, admin visual check
-
 ---
 
 ## Documentation notes
