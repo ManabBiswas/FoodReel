@@ -13,12 +13,14 @@ const paymentWebhookEventSchema = new mongoose.Schema({
         type: String,
         required: true,
     },
-    // What we did with it, for auditing: applied | ignored | rejected | error
+    // What we did with it, for auditing: processing | applied | ignored | rejected | error
     outcome: {
         type: String,
-        enum: ['applied', 'ignored', 'rejected', 'error'],
+        enum: ['processing', 'applied', 'ignored', 'rejected', 'error'],
         required: true,
     },
+    leaseOwner: String,
+    leaseAt: Date,
     detail: String,
     receivedAt: {
         type: Date,

@@ -139,18 +139,20 @@ test('the foodfest webhook asks Razorpay to retry a pending refund', () => {
     assert.match(block, /res\.status\(503\)/, 'a pending refund must not be acknowledged with 200');
 });
 
-test('a failed webhook event is replayed instead of acked as a duplicate', () => {
+test('a failed webhook event is replayed via processing lease instead of deleted', () => {
     const src = read('src/controllers/payment.controller.js');
-    const start = src.indexOf('Claim the event before doing any work');
-    assert.ok(start > -1, 'the event claim must exist');
-    const block = src.slice(start, start + 2000);
+    const start = src.indexOf('Claim the event as `processing` with a lease owner');
+    assert.ok(start > -1, 'the leased event claim must exist');
+    const block = src.slice(start, start + 2600);
     assert.match(
         block,
-        /create\(\{ eventId, event, outcome: 'error' \}\)/,
-        'a crash mid-delivery must stay retryable'
+        /outcome:\s*'processing'/,
+        'a live claim must be marked processing with a lease'
     );
-    assert.match(block, /deleteOne\(\{ eventId, outcome: 'error' \}\)/, 'only failed attempts may be replayed');
-    assert.match(block, /deletedCount === 1/, 'the delete is the retry claim');
+    assert.match(block, /leaseOwner/, 'the claim must record its leaseOwner');
+    assert.match(block, /outcome:\s*'error'/, 'failed attempts must stay retryable');
+    assert.match(block, /leaseAt:\s*\{\s*\$lt:\s*staleBefore\s*\}/, 'stale processing claims must be recoverable');
+    assert.doesNotMatch(block, /deleteOne\(/, 'must never delete another live claim');
 });
 
 test('finalizeTicketPayment reports success, not ok', () => {

@@ -413,10 +413,10 @@ async function deleteAccount(req, res) {
             return res.status(400).json({ error: "Incorrect password" });
         }
 
-        // Block deletion when live orders exist (orphaned orders / revenue drift)
+        // Block deletion when any non-terminal order exists (including ready and cancel_requested).
         const liveOrders = await orderModel.countDocuments({
             user: userId,
-            status: { $in: ['pending', 'confirmed', 'preparing'] },
+            status: { $nin: ['delivered', 'cancelled'] },
         });
         if (liveOrders > 0) {
             return res.status(409).json({

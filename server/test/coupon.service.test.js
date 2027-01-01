@@ -317,6 +317,43 @@ describe('consumeCoupon', () => {
         assert.equal(stored.coupon.consumedAt, undefined, 'the over-limit order must not count as consumed');
         assert.ok(stored.orderNotes.some((n) => /per-customer limit/.test(n.note)));
     });
+
+    test('a cancellation racing consumption does not decrement another order redemption', needsDb, async () => {
+        const coupon = await mkCoupon({ usageLimit: 2 });
+        const prior = await mkOrder({ userId: OTHER_USER, couponDoc: coupon });
+        await consumeCoupon(prior);
+        assert.equal((await couponModel.findById(coupon._id)).usedCount, 1);
+
+        const order = await mkOrder({ userId: USER, couponDoc: coupon });
+        const realFindOneAndUpdate = couponModel.findOneAndUpdate;
+        let raced = false;
+        couponModel.findOneAndUpdate = async (...args) => {
+            if (!raced) {
+                raced = true;
+                await orderModel.updateOne(
+                    { _id: order._id },
+                    { $set: { status: 'cancelled', 'cancellation.isCancelled': true } }
+                );
+                await releaseCoupon(order);
+            }
+            return realFindOneAndUpdate.apply(couponModel, args);
+        };
+        try {
+            const result = await consumeCoupon(order);
+            assert.equal(result.ok, true);
+            assert.equal(result.skipped, true);
+            assert.equal(
+                (await couponModel.findById(coupon._id)).usedCount,
+                1,
+                'the prior valid redemption must survive the cancelled one'
+            );
+            const stored = await orderModel.findById(order._id);
+            assert.equal(stored.coupon.consumedAt, undefined);
+            assert.ok(stored.coupon.releasedAt, 'the cancellation release was recorded');
+        } finally {
+            couponModel.findOneAndUpdate = realFindOneAndUpdate;
+        }
+    });
 });
 
 describe('releaseCoupon', () => {

@@ -138,6 +138,9 @@ const orderSchema = new mongoose.Schema({
         eligibleQuantity: Number,
         // Set when the redemption is counted against the coupon's usageLimit.
         consumedAt: Date,
+        // Set only after usedCount has been incremented; releaseCoupon uses
+        // this to avoid decrementing for a consumption that never counted.
+        countedAt: Date,
         // Set when a cancellation returns the redemption to the pool.
         releasedAt: Date
     },
@@ -226,6 +229,12 @@ const orderSchema = new mongoose.Schema({
             enum: ['user', 'partner', 'admin', 'system'],
         },
         refundId: String,
+        refundAttempts: {
+            type: Number,
+            default: 0,
+        },
+        refundLastAttemptAt: Date,
+        refundNextAttemptAt: Date,
     },
     cancelRequest: {
         requestedBy: {

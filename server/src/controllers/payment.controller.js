@@ -466,6 +466,8 @@ export const razorpayWebhook = async (req, res) => {
   // and a `const` inside the try would be in the temporal dead zone if an
   // error fired before its declaration (e.g. JSON.parse).
   let eventId = null;
+  let leaseOwner = null;
+  const WEBHOOK_LEASE_MS = 2 * 60 * 1000;
   try {
     const webhookSignature = req.headers['x-razorpay-signature'];
     // express.raw delivers the exact bytes Razorpay signed (Buffer).
@@ -500,29 +502,66 @@ export const razorpayWebhook = async (req, res) => {
 
     console.log(`Razorpay webhook received: ${event} (${eventId ?? 'no event id'})`);
 
-    // Claim the event before doing any work. The unique index on eventId makes
-    // this atomic: if two deliveries race, exactly one insert wins.
+    // Claim the event as `processing` with a lease owner before doing any work.
+    // The unique index on eventId makes the first insert atomic. A concurrent
+    // delivery never deletes a live claim: it may only take over an `error` row
+    // or a `processing` row whose lease has expired (crashed process).
     if (eventId) {
+        leaseOwner = req.id || new mongoose.Types.ObjectId().toString();
+        const now = new Date();
+        const staleBefore = new Date(now.getTime() - WEBHOOK_LEASE_MS);
         try {
-            // Provisional "error": recordWebhookOutcome() replaces it with the
-            // real outcome. If the process dies mid-delivery the row stays
-            // retryable instead of being acked as a duplicate.
-            await paymentWebhookEventModel.create({ eventId, event, outcome: 'error' });
+            await paymentWebhookEventModel.create({
+                eventId,
+                event,
+                outcome: 'processing',
+                leaseOwner,
+                leaseAt: now,
+            });
         } catch (claimErr) {
             if (claimErr?.code === 11000) {
-                // A previous delivery created this row. If that attempt failed
-                // (outcome "error"), Razorpay is retrying us: remove the failed
-                // ledger row and process the event again.
-                const removed = await paymentWebhookEventModel
-                    .deleteOne({ eventId, outcome: 'error' })
-                    .catch((deleteErr) => {
-                        console.error(`[req:${req.id}] Webhook retry claim failed for ${eventId}:`, deleteErr.message);
-                        return { deletedCount: 0 };
-                    });
+                let takenOver;
+                try {
+                    takenOver = await paymentWebhookEventModel.findOneAndUpdate(
+                        {
+                            eventId,
+                            $or: [
+                                { outcome: 'error' },
+                                { outcome: 'processing', leaseAt: { $lt: staleBefore } },
+                                { outcome: 'processing', leaseAt: { $exists: false } },
+                            ],
+                        },
+                        {
+                            $set: {
+                                outcome: 'processing',
+                                leaseOwner,
+                                leaseAt: now,
+                            },
+                        },
+                        { new: true }
+                    );
+                } catch (takeoverErr) {
+                    console.error(`[req:${req.id}] Webhook retry claim failed for ${eventId}:`, takeoverErr.message);
+                    return res.status(503).json({ success: false, message: 'Webhook ledger temporarily unavailable', retryable: true });
+                }
 
-                if (removed.deletedCount === 1) {
-                    console.log(`Webhook ${eventId} retrying after a failed attempt`);
+                if (takenOver) {
+                    console.log(`Webhook ${eventId} claimed for retry by ${leaseOwner}`);
                 } else {
+                    let existing;
+                    try {
+                        existing = await paymentWebhookEventModel
+                            .findOne({ eventId })
+                            .select('outcome')
+                            .lean();
+                    } catch (lookupErr) {
+                        console.error(`[req:${req.id}] Webhook status lookup failed for ${eventId}:`, lookupErr.message);
+                        return res.status(503).json({ success: false, message: 'Webhook ledger temporarily unavailable', retryable: true });
+                    }
+                    if (!existing || existing.outcome === 'processing') {
+                        console.log(`Webhook ${eventId} currently in progress — asking Razorpay to retry`);
+                        return res.status(503).json({ success: false, message: 'Webhook currently processing', retryable: true });
+                    }
                     console.log(`Webhook ${eventId} already processed — acknowledging duplicate`);
                     return res.status(200).json({ success: true, message: 'Duplicate event ignored' });
                 }
@@ -562,14 +601,15 @@ export const razorpayWebhook = async (req, res) => {
         const settled = Boolean(result?.success || result?.alreadyFinalised);
         const retryable = Boolean(result?.retryable);
 
-        // Record the real outcome.
+        // Record the real outcome scoped to this worker's lease.
         await recordWebhookOutcome(
             eventId,
             {
                 action: settled ? ACTION.APPLY : ACTION.REJECT,
                 reason: result?.code || (result?.alreadyFinalised ? 'already_finalised' : 'foodfest_ticket')
             },
-            retryable
+            retryable,
+            leaseOwner
         );
 
         if (retryable) {
@@ -625,7 +665,8 @@ export const razorpayWebhook = async (req, res) => {
                 action: settled ? ACTION.APPLY : ACTION.REJECT,
                 reason: result?.code || (result?.alreadyFinalised ? 'already_finalised' : 'foodfest_stall')
             },
-            retryable
+            retryable,
+            leaseOwner
         );
 
         if (retryable) {
@@ -674,7 +715,6 @@ export const razorpayWebhook = async (req, res) => {
     }
 
     const decision = decideWebhookAction({ event, entity, order, payment: paymentEntity });
-    await recordWebhookOutcome(eventId, decision);
 
     switch (decision.action) {
         case ACTION.APPLY:
@@ -863,7 +903,7 @@ export const razorpayWebhook = async (req, res) => {
                 })
             );
             if (refundRetryable) {
-                await recordWebhookOutcome(eventId, { action: ACTION.REJECT, code: decision.code }, true);
+                await recordWebhookOutcome(eventId, { action: ACTION.REJECT, code: decision.code }, true, leaseOwner);
                 return res.status(503).json({ success: false, handled: 'webhook_reject_refund', retryable: true });
             }
             break;
@@ -873,12 +913,15 @@ export const razorpayWebhook = async (req, res) => {
             console.log(`Webhook ${event} ignored: ${decision.reason}`);
     }
 
+    // Record final outcome only AFTER all side effects succeed, so a crash
+    // mid-processing leaves the event retryable once the lease expires.
+    await recordWebhookOutcome(eventId, decision, false, leaseOwner);
     return res.status(200).json({ success: true, message: 'Webhook processed' });
   } catch (error) {
     console.error('Webhook processing error:', error);
     // Return 5xx so Razorpay retries. The previous behaviour acknowledged every
     // failure with 200, which silently discarded any event we failed to handle.
-    if (eventId) await recordWebhookOutcome(eventId, { action: 'reject', code: 'PROCESSING_ERROR' }, true);
+    if (eventId) await recordWebhookOutcome(eventId, { action: 'reject', code: 'PROCESSING_ERROR' }, true, leaseOwner);
     res.status(500).json({
       success: false,
       message: 'Webhook processing failed'
@@ -887,7 +930,8 @@ export const razorpayWebhook = async (req, res) => {
 };
 
 // Record why an event was handled the way it was, for later auditing.
-const recordWebhookOutcome = async (eventId, decision, isError = false) => {
+// Scoped to the current leaseOwner so a stale worker cannot overwrite a newer claim.
+const recordWebhookOutcome = async (eventId, decision, isError = false, leaseOwner = null) => {
   if (!eventId) return;
   const outcome = isError
     ? 'error'
@@ -897,9 +941,13 @@ const recordWebhookOutcome = async (eventId, decision, isError = false) => {
         ? 'rejected'
         : 'ignored';
   try {
+    const filter = leaseOwner ? { eventId, leaseOwner } : { eventId };
     await paymentWebhookEventModel.updateOne(
-      { eventId },
-      { $set: { outcome, detail: decision.reason || decision.code || decision.message } }
+      filter,
+      {
+        $set: { outcome, detail: decision.reason || decision.code || decision.message },
+        $unset: { leaseAt: '' },
+      }
     );
   } catch (e) {
     console.error('Failed to record webhook outcome:', e.message);

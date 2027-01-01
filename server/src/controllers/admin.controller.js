@@ -413,7 +413,9 @@ async function toggleAdminActive(req, res) {
         const currentlyActive = admin.isActive !== false;
         const nextActive = !currentlyActive;
 
-        // Guard against locking every admin out of the panel (there must be at least one active admin)  
+        // Guard against locking every admin out of the panel (there must be at least one active admin).
+        // Flip first and re-count; if two admins raced and brought the count to 0, roll back safely.
+        let updatedAdmin;
         if (!nextActive) {
             const activeAdmins = await adminModel.countDocuments({
                 isActive: { $ne: false }
@@ -423,19 +425,48 @@ async function toggleAdminActive(req, res) {
                     error: 'Cannot deactivate the last active admin account'
                 });
             }
+            updatedAdmin = await adminModel.findOneAndUpdate(
+                { _id: adminId, isActive: { $ne: false } },
+                { $set: { isActive: false }, $inc: { tokenVersion: 1 } },
+                { new: true }
+            );
+            if (!updatedAdmin) {
+                return res.status(409).json({
+                    error: 'Admin status changed concurrently. Please refresh and try again.'
+                });
+            }
+            const remainingActive = await adminModel.countDocuments({
+                isActive: { $ne: false }
+            });
+            if (remainingActive === 0) {
+                await adminModel.updateOne(
+                    { _id: adminId },
+                    { $set: { isActive: true }, $inc: { tokenVersion: 1 } }
+                );
+                return res.status(400).json({
+                    error: 'Cannot deactivate the last active admin account'
+                });
+            }
+        } else {
+            updatedAdmin = await adminModel.findOneAndUpdate(
+                { _id: adminId, isActive: false },
+                { $set: { isActive: true }, $inc: { tokenVersion: 1 } },
+                { new: true }
+            );
+            if (!updatedAdmin) {
+                return res.status(409).json({
+                    error: 'Admin status changed concurrently. Please refresh and try again.'
+                });
+            }
         }
-
-        admin.isActive = nextActive;
-        admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
-        await admin.save();
 
         // The route's adminAction middleware records this mutation in AdminAuditLog.
         res.status(200).json({
             message: `Admin ${nextActive ? 'activated' : 'deactivated'} successfully`,
             admin: {
-                id: admin._id,
-                email: admin.email,
-                isActive: admin.isActive
+                id: updatedAdmin._id,
+                email: updatedAdmin.email,
+                isActive: updatedAdmin.isActive
             }
         });
     } catch (error) {
@@ -732,9 +763,36 @@ async function approveAdvertisement(req, res) {
         if (!ad) {
             return res.status(404).json({ error: "Advertisement not found" });
         }
-        
+
+        // Deactivate the coupon before hiding the ad so a cleanup failure
+        // leaves the ad/coupon pair active and consistent instead of leaking a
+        // redeemable coupon on an inactive ad.
+        if (!approve && ad.couponId) {
+            await couponService.syncCouponForPromotion({
+                existingCouponId: ad.couponId,
+                code: '',
+                partnerId: ad.partnerId
+            });
+        }
+
         ad.isActive = approve;
         await ad.save();
+
+        // Keep the linked coupon in sync with admin approval/deactivation.
+        if (approve && ad.couponId && ad.promoCode) {
+            const synced = await couponService.syncCouponForPromotion({
+                existingCouponId: ad.couponId,
+                code: ad.promoCode,
+                partnerId: ad.partnerId,
+                prices: ad.prices,
+                validUntil: ad.validUntil,
+                description: `${ad.name} offer`,
+                createdBy: 'partner'
+            });
+            if (!synced.ok) {
+                console.warn(`Advertisement ${ad._id}: coupon not reactivated (${synced.code || synced.message})`);
+            }
+        }
         invalidateDashboardCaches();
         
         res.status(200).json({
@@ -753,11 +811,23 @@ async function approveAdvertisement(req, res) {
 
 async function deleteAdvertisement(req, res) {
     try {
-        const ad = await advertisementModel.findByIdAndDelete(req.params.adId);
-        invalidateDashboardCaches();
+        const ad = await advertisementModel.findById(req.params.adId);
         if (!ad) {
             return res.status(404).json({ error: "Advertisement not found" });
         }
+
+        // Deactivate the linked coupon BEFORE deleting the ad so a coupon
+        // cleanup failure never leaves an orphan active coupon behind.
+        if (ad.couponId) {
+            await couponService.syncCouponForPromotion({
+                existingCouponId: ad.couponId,
+                code: '',
+                partnerId: ad.partnerId
+            });
+        }
+
+        await advertisementModel.findByIdAndDelete(ad._id);
+        invalidateDashboardCaches();
         
         res.status(200).json({
             message: "Advertisement deleted successfully",

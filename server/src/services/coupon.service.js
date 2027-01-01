@@ -295,15 +295,26 @@ export const consumeCoupon = async (order) => {
     const couponId = order?.coupon?.couponId;
     if (!couponId) return { ok: true, skipped: true };
 
+    const releaseClaim = () => orderModel.updateOne(
+        { _id: order._id },
+        { $unset: { "coupon.consumedAt": "", "coupon.countedAt": "" } }
+    );
+
     let claimed;
     try {
         claimed = await orderModel.findOneAndUpdate(
             {
                 _id: order._id,
+                status: { $ne: "cancelled" },
+                "cancellation.isCancelled": { $ne: true },
                 "coupon.couponId": couponId,
-                "coupon.consumedAt": { $exists: false }
+                "coupon.consumedAt": { $exists: false },
+                "coupon.releasedAt": { $exists: false }
             },
-            { $set: { "coupon.consumedAt": new Date() } },
+            // countedAt: null marks a new claim in flight. releaseCoupon only
+            // decrements a Date (or a legacy record with no countedAt field),
+            // so a cancellation racing this claim cannot decrement usedCount.
+            { $set: { "coupon.consumedAt": new Date(), "coupon.countedAt": null } },
             { new: true }
         );
     } catch (err) {
@@ -315,15 +326,23 @@ export const consumeCoupon = async (order) => {
     }
 
     if (!claimed) {
+        const current = await orderModel
+            .findById(order._id)
+            .select("status cancellation.isCancelled coupon.consumedAt coupon.releasedAt")
+            .lean();
+        if (
+            current?.status === "cancelled"
+            || current?.cancellation?.isCancelled
+            || current?.coupon?.releasedAt
+        ) {
+            return { ok: true, skipped: true, reason: "ORDER_CANCELLED" };
+        }
         return { ok: true, alreadyConsumed: true };
     }
 
     const coupon = await couponModel.findById(couponId);
     if (!coupon) {
-        await orderModel.updateOne(
-            { _id: order._id },
-            { $unset: { "coupon.consumedAt": "" } }
-        );
+        await releaseClaim();
         return fail("COUPON_NOT_FOUND", "The promo code no longer exists.");
     }
 
@@ -348,7 +367,7 @@ export const consumeCoupon = async (order) => {
             await orderModel.updateOne(
                 { _id: order._id },
                 {
-                    $unset: { "coupon.consumedAt": "" },
+                    $unset: { "coupon.consumedAt": "", "coupon.countedAt": "" },
                     $push: {
                         orderNotes: {
                             note: `Promo code ${order.coupon.code} exceeded the per-customer limit at payment time. The discount was honoured and usage was not counted.`,
@@ -359,6 +378,20 @@ export const consumeCoupon = async (order) => {
             );
             return { ok: false, code: "COUPON_USER_LIMIT_REACHED", honoured: true };
         }
+    }
+
+    // Re-check that the order was not cancelled/released while we evaluated
+    // limits, right before incrementing usedCount.
+    const stillLive = await orderModel
+        .exists({
+            _id: order._id,
+            status: { $ne: "cancelled" },
+            "cancellation.isCancelled": { $ne: true },
+            "coupon.releasedAt": { $exists: false }
+        });
+    if (!stillLive) {
+        await releaseClaim();
+        return { ok: true, skipped: true, reason: "ORDER_CANCELLED" };
     }
 
     const updated = await couponModel.findOneAndUpdate(
@@ -380,7 +413,7 @@ export const consumeCoupon = async (order) => {
         await orderModel.updateOne(
             { _id: order._id },
             {
-                $unset: { "coupon.consumedAt": "" },
+                $unset: { "coupon.consumedAt": "", "coupon.countedAt": "" },
                 $push: {
                     orderNotes: {
                         note: `Promo code ${order.coupon.code} reached its usage limit before payment completed. The discount was honoured and usage was not counted.`,
@@ -390,6 +423,28 @@ export const consumeCoupon = async (order) => {
             }
         );
         return { ok: false, code: "COUPON_LIMIT_REACHED", honoured: true };
+    }
+
+    // Close the window between the $inc above and a cancellation/release:
+    // releaseCoupon sees countedAt: null and skips its decrement, so if this
+    // confirmation fails we are the only one that undoes the increment.
+    const confirmedLive = await orderModel.findOneAndUpdate(
+        {
+            _id: order._id,
+            status: { $ne: "cancelled" },
+            "cancellation.isCancelled": { $ne: true },
+            "coupon.releasedAt": { $exists: false }
+        },
+        { $set: { "coupon.countedAt": new Date() } },
+        { new: true }
+    );
+    if (!confirmedLive) {
+        await couponModel.updateOne(
+            { _id: couponId, usedCount: { $gt: 0 } },
+            { $inc: { usedCount: -1 } }
+        );
+        await releaseClaim();
+        return { ok: true, skipped: true, reason: "ORDER_CANCELLED" };
     }
 
     return { ok: true, coupon: updated };
@@ -418,10 +473,14 @@ export const releaseCoupon = async (order) => {
         return { ok: true, alreadyReleased: true };
     }
 
-    await couponModel.updateOne(
-        { _id: couponId, usedCount: { $gt: 0 } },
-        { $inc: { usedCount: -1 } }
-    );
+    // null means consumeCoupon is mid-claim and will compensate itself if the
+    // release wins; a Date (or a legacy order with no field) was counted.
+    if (released.coupon?.countedAt !== null) {
+        await couponModel.updateOne(
+            { _id: couponId, usedCount: { $gt: 0 } },
+            { $inc: { usedCount: -1 } }
+        );
+    }
 
     return { ok: true };
 };

@@ -92,6 +92,16 @@ const foodFestStallApplicationSchema = new mongoose.Schema({
         default: 0,
         min: 0
     },
+    refundAttempts: {
+        type: Number,
+        default: 0
+    },
+    refundLastAttemptAt: {
+        type: Date
+    },
+    refundNextAttemptAt: {
+        type: Date
+    },
     upvotes: [{
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User'

@@ -115,55 +115,128 @@ const expireStallPaymentHolds = async () => {
     return expired;
 };
 
+const REFUND_RETRY_BASE_MS = 5 * 60 * 1000;
+const REFUND_RETRY_MAX_MS = 24 * 60 * 60 * 1000;
+const REFUND_CLAIM_TTL_MS = 10 * 60 * 1000;
+
+// Exponential backoff for real failures. In-flight gateway refunds are polled
+// at the base cadence and never consume the attempt budget.
+const refundRetryDelay = (attempts) => Math.min(
+    REFUND_RETRY_BASE_MS * (2 ** Math.min(Math.max(attempts - 1, 0), 10)),
+    REFUND_RETRY_MAX_MS
+);
+
+const scheduleRefundRetry = async ({ model, filter, prefix = '', attempts = 0, failed = true }) => {
+    const now = new Date();
+    const nextAttempts = failed ? attempts + 1 : attempts;
+    const update = {
+        $set: {
+            [`${prefix}refundLastAttemptAt`]: now,
+            [`${prefix}refundNextAttemptAt`]: new Date(
+                now.getTime() + (failed ? refundRetryDelay(nextAttempts) : REFUND_RETRY_BASE_MS)
+            ),
+        },
+    };
+    if (failed) update.$inc = { [`${prefix}refundAttempts`]: 1 };
+    await model.updateOne(filter, update);
+};
+
 /** Drain paid-stall refunds queued by event cancellation, same batching
- *  and claim discipline as ticket refunds. On success the application
- *  becomes `refunded` (see recordStallRefund). */
+ *  and claim discipline as ticket refunds. Excludes fresh in-flight claims,
+ *  rotates oldest-first with exponential backoff, and only counts actual
+ *  failures so no refund can be permanently stranded. */
 const drainCancelledStallRefunds = async () => {
+    const now = new Date();
+    const claimStaleBefore = new Date(now.getTime() - REFUND_CLAIM_TTL_MS);
+    const cooldownBefore = new Date(now.getTime() - REFUND_RETRY_BASE_MS);
     const stalls = await FoodFestStallApplication.find({
         status: 'refund_pending',
-        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null }
-    }).limit(REFUND_BATCH_SIZE);
+        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null },
+        $and: [
+            { $or: [{ refundClaimedAt: { $exists: false } }, { refundClaimedAt: { $lt: claimStaleBefore } }] },
+            { $or: [{ refundLastAttemptAt: { $exists: false } }, { refundLastAttemptAt: { $lt: cooldownBefore } }] },
+            { $or: [{ refundNextAttemptAt: { $exists: false } }, { refundNextAttemptAt: { $lte: now } }] }
+        ]
+    }).sort({ refundNextAttemptAt: 1, _id: 1 }).limit(REFUND_BATCH_SIZE);
 
     let refunded = 0;
     if (stalls.length) {
         console.log(`Sweeper: refunding ${stalls.length} cancelled-event stall(s)`);
     }
     await runBounded(stalls, REFUND_CONCURRENCY, async (stall) => {
+        const filter = { _id: stall._id, status: 'refund_pending' };
+        const attempts = Number(stall.refundAttempts || 0);
         try {
             const result = await refundUnfinalisedStall(
                 stall,
                 stall.paymentDetails.razorpayPaymentId,
                 'Event cancelled'
             );
-            if (result.refunded) refunded++;
+            if (result.refunded) {
+                refunded++;
+                return;
+            }
+            await scheduleRefundRetry({
+                model: FoodFestStallApplication,
+                filter,
+                attempts,
+                failed: !result.inFlight,
+            }).catch((err) => console.error(`Failed to record stall refund retry for ${stall._id}:`, err.message));
         } catch (error) {
             console.error(`Failed to refund cancelled-event stall ${stall._id}:`, error.message);
+            await scheduleRefundRetry({
+                model: FoodFestStallApplication,
+                filter,
+                attempts,
+                failed: true,
+            }).catch((err) => console.error(`Failed to record stall refund retry for ${stall._id}:`, err.message));
         }
     });
     return { attempted: stalls.length, refunded };
 };
 
 /**
- * Retry order refunds that failed transiently at the gateway. Without this,
- * one Razorpay blip during a cancellation strands the customer's money
- * forever (nothing else ever re-reads `failed`). Stuck `processing` claims
- * older than 15 minutes are released to `failed` first so the claim in
- * initiateClaimedRefund can win again — the gateway list-first check there
- * makes the retry safe against double-paying.
+ * Retry order refunds that failed transiently at the gateway. Uses exponential
+ * backoff and oldest-first rotation so permanent failures cannot starve later
+ * refunds or bloat orderNotes indefinitely, while never permanently dropping a
+ * pending refund.
  */
 const retryFailedOrderRefunds = async () => {
-    const staleBefore = new Date(Date.now() - 15 * 60 * 1000);
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - 15 * 60 * 1000);
+    const cooldownBefore = new Date(now.getTime() - REFUND_RETRY_BASE_MS);
     const orders = await orderModel.find({
         'paymentDetails.status': 'completed',
         'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null },
-        $or: [
-            { 'cancellation.refundStatus': 'failed' },
-            { 'cancellation.refundStatus': 'processing', 'cancellation.refundInitiatedAt': { $lt: staleBefore } }
+        $and: [
+            {
+                $or: [
+                    { 'cancellation.refundStatus': 'failed' },
+                    { 'cancellation.refundStatus': 'processing', 'cancellation.refundInitiatedAt': { $lt: staleBefore } }
+                ]
+            },
+            {
+                $or: [
+                    { 'cancellation.refundLastAttemptAt': { $exists: false } },
+                    { 'cancellation.refundLastAttemptAt': { $lt: cooldownBefore } }
+                ]
+            },
+            {
+                $or: [
+                    { 'cancellation.refundNextAttemptAt': { $exists: false } },
+                    { 'cancellation.refundNextAttemptAt': { $lte: now } }
+                ]
+            }
         ]
-    }).select('_id cancellation pricing paymentDetails').limit(REFUND_BATCH_SIZE);
+    })
+        .select('_id cancellation pricing paymentDetails')
+        .sort({ 'cancellation.refundNextAttemptAt': 1, _id: 1 })
+        .limit(REFUND_BATCH_SIZE);
 
     let retried = 0;
     await runBounded(orders, REFUND_CONCURRENCY, async (order) => {
+        const filter = { _id: order._id, 'paymentDetails.status': 'completed' };
+        const attempts = Number(order.cancellation?.refundAttempts || 0);
         try {
             if (order.cancellation?.refundStatus === 'processing') {
                 await orderModel.updateOne(
@@ -178,9 +251,27 @@ const retryFailedOrderRefunds = async () => {
                 initiatedBy: 'system',
                 reason: 'Retrying failed order refund'
             });
-            if (result.ok) retried++;
+            if (result.ok) {
+                retried++;
+                return;
+            }
+            if (result.code === 'ALREADY_REFUNDED') return;
+            await scheduleRefundRetry({
+                model: orderModel,
+                filter,
+                prefix: 'cancellation.',
+                attempts,
+                failed: result.code !== 'REFUND_IN_FLIGHT',
+            }).catch((err) => console.error(`Failed to record order refund retry for ${order._id}:`, err.message));
         } catch (error) {
             console.error(`Failed to retry order refund ${order._id}:`, error.message);
+            await scheduleRefundRetry({
+                model: orderModel,
+                filter,
+                prefix: 'cancellation.',
+                attempts,
+                failed: true,
+            }).catch((err) => console.error(`Failed to record order refund retry for ${order._id}:`, err.message));
         }
     });
     if (retried) console.log(`Sweeper: retried ${retried} failed order refund(s)`);
@@ -209,13 +300,22 @@ const queueMissedCancelledTickets = async () => {
 };
 
 /** Drain the refund queue in small batches so one slow gateway call never
- *  blocks the rest of the sweep. Failures keep `refund_pending`, so the next
- *  sweep retries them. */
+ *  blocks the rest of the sweep. Excludes fresh in-flight claims, rotates
+ *  oldest-first with exponential backoff, and only counts actual failures so
+ *  no ticket refund can be permanently stranded. */
 const drainCancelledEventRefunds = async () => {
+    const now = new Date();
+    const claimStaleBefore = new Date(now.getTime() - REFUND_CLAIM_TTL_MS);
+    const cooldownBefore = new Date(now.getTime() - REFUND_RETRY_BASE_MS);
     const tickets = await FoodFestTicket.find({
         status: 'refund_pending',
-        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null }
-    }).limit(REFUND_BATCH_SIZE);
+        'paymentDetails.razorpayPaymentId': { $exists: true, $ne: null },
+        $and: [
+            { $or: [{ refundClaimedAt: { $exists: false } }, { refundClaimedAt: { $lt: claimStaleBefore } }] },
+            { $or: [{ refundLastAttemptAt: { $exists: false } }, { refundLastAttemptAt: { $lt: cooldownBefore } }] },
+            { $or: [{ refundNextAttemptAt: { $exists: false } }, { refundNextAttemptAt: { $lte: now } }] }
+        ]
+    }).sort({ refundNextAttemptAt: 1, _id: 1 }).limit(REFUND_BATCH_SIZE);
 
     let refunded = 0;
 
@@ -224,15 +324,32 @@ const drainCancelledEventRefunds = async () => {
     }
 
     await runBounded(tickets, REFUND_CONCURRENCY, async (ticket) => {
+        const filter = { _id: ticket._id, status: 'refund_pending' };
+        const attempts = Number(ticket.refundAttempts || 0);
         try {
             const result = await refundUnfinalisedTicket(
                 ticket,
                 ticket.paymentDetails.razorpayPaymentId,
                 'Event cancelled'
             );
-            if (result.refunded) refunded++;
+            if (result.refunded) {
+                refunded++;
+                return;
+            }
+            await scheduleRefundRetry({
+                model: FoodFestTicket,
+                filter,
+                attempts,
+                failed: !result.inFlight,
+            }).catch((err) => console.error(`Failed to record ticket refund retry for ${ticket._id}:`, err.message));
         } catch (error) {
             console.error(`Failed to refund cancelled-event ticket ${ticket._id}:`, error.message);
+            await scheduleRefundRetry({
+                model: FoodFestTicket,
+                filter,
+                attempts,
+                failed: true,
+            }).catch((err) => console.error(`Failed to record ticket refund retry for ${ticket._id}:`, err.message));
         }
     });
 

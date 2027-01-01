@@ -4,6 +4,7 @@ import orderModel from '../models/order.model.js';
 import userModel from '../models/user.Model.js';
 import paymentService from '../services/payment.service.js';
 import couponService from '../services/coupon.service.js';
+import { runWithTransaction } from '../services/transactionSupport.js';
 
 // Get user's cart
 const getCart = async (req, res) => {
@@ -745,43 +746,135 @@ const checkout = async (req, res) => {
             };
         }
 
-        const newOrder = await orderModel.create(orderData);
+        // Atomically claim and clear the cart BEFORE creating the order so two
+        // concurrent checkout requests with different idempotency keys cannot
+        // both read the same cart and create duplicate orders.
+        const claimedCartSnapshot = {
+            items: cart.items.map(item => ({
+                foodItem: item.foodItem._id,
+                foodPartner: item.foodPartner,
+                quantity: item.quantity,
+                priceAtAdd: item.priceAtAdd,
+                addedAt: item.addedAt
+            })),
+            activeRestaurant: cart.activeRestaurant,
+            totals: { ...(cart.totals?.toObject ? cart.totals.toObject() : cart.totals) },
+            appliedPromo: cart.appliedPromo?.toObject ? cart.appliedPromo.toObject() : cart.appliedPromo
+        };
 
-        // COD has no payment event to hook, so the redemption is counted now.
-        // Razorpay orders are counted on successful verification instead.
+        const expectedItemFilters = claimedCartSnapshot.items.map((item) => ({
+            items: {
+                $elemMatch: {
+                    foodItem: item.foodItem,
+                    quantity: item.quantity,
+                    priceAtAdd: item.priceAtAdd
+                }
+            }
+        }));
+
+        const claimFilter = {
+            _id: cart._id,
+            user: userId,
+            items: { $size: claimedCartSnapshot.items.length },
+            $and: expectedItemFilters
+        };
+        const clearCartUpdate = {
+            $set: {
+                items: [],
+                activeRestaurant: null,
+                totals: {
+                    itemsTotal: 0,
+                    deliveryFee: 0,
+                    platformFee: 0,
+                    taxes: 0,
+                    discount: 0,
+                    grandTotal: 0
+                }
+            },
+            $unset: { appliedPromo: '' }
+        };
+
+        // Claim the cart and create the order in one transaction where supported
+        // so a failure/crash cannot lose the cart or leave a duplicate claim.
+        let newOrder;
+        try {
+            newOrder = await runWithTransaction(async (session) => {
+                const emptiedCart = await cartModel.findOneAndUpdate(
+                    claimFilter,
+                    clearCartUpdate,
+                    session ? { new: true, session } : { new: true }
+                );
+
+                if (!emptiedCart) {
+                    throw Object.assign(
+                        new Error('Your cart changed while checking out. Please review it and try again.'),
+                        { status: 409, code: 'CART_CHANGED' }
+                    );
+                }
+
+                if (session) {
+                    const [created] = await orderModel.create([orderData], { session });
+                    return created;
+                }
+                return orderModel.create(orderData);
+            });
+        } catch (createErr) {
+            if (createErr?.status === 409 && createErr?.code === 'CART_CHANGED') {
+                return res.status(409).json({
+                    success: false,
+                    code: 'CART_CHANGED',
+                    error: createErr.message
+                });
+            }
+            // Standalone-database fallback (no transaction): restore the cart
+            // when it is still empty after the failed order insert.
+            await cartModel.updateOne(
+                { _id: cart._id, user: userId, items: { $size: 0 } },
+                {
+                    $set: {
+                        items: claimedCartSnapshot.items,
+                        activeRestaurant: claimedCartSnapshot.activeRestaurant,
+                        totals: claimedCartSnapshot.totals,
+                        ...(claimedCartSnapshot.appliedPromo ? { appliedPromo: claimedCartSnapshot.appliedPromo } : {})
+                    }
+                }
+            ).catch((restoreErr) => {
+                console.error(`[req:${req.id}] Failed to restore cart after checkout error:`, restoreErr.message);
+            });
+            throw createErr;
+        }
+
+        // Post-order bookkeeping is strictly non-fatal: once the order exists,
+        // returning 500 would release the idempotency key and invite duplicates.
         if (paymentMethod === 'cod' && newOrder.coupon?.couponId) {
-            const consumed = await couponService.consumeCoupon(newOrder);
-            if (!consumed.ok) {
-                console.error(`[req:${req.id}] Coupon consume failed for order ${newOrder._id}: ${consumed.code}`);
+            try {
+                const consumed = await couponService.consumeCoupon(newOrder);
+                if (!consumed.ok) {
+                    console.error(`[req:${req.id}] Coupon consume failed for order ${newOrder._id}: ${consumed.code}`);
+                }
+            } catch (couponErr) {
+                console.error(`[req:${req.id}] Coupon consume error for order ${newOrder._id}:`, couponErr.message);
             }
         }
 
-        // Track in user history
-        await userModel.findByIdAndUpdate(
-            userId,
-            { $push: { orderHistory: newOrder._id } }
-        );
+        try {
+            await userModel.findByIdAndUpdate(
+                userId,
+                { $push: { orderHistory: newOrder._id } }
+            );
+        } catch (histErr) {
+            console.error(`[req:${req.id}] Failed to append order ${newOrder._id} to user history:`, histErr.message);
+        }
 
-        // Populate order
-        await newOrder.populate([
-            { path: 'user', select: 'firstName lastName email mobile' },
-            { path: 'items.foodItem', select: 'name description image video price currency preparationTime postType' },
-            { path: 'items.foodPartner', select: 'companyName email mobile address' }
-        ]);
-
-        // Clear cart after successful order
-        cart.items = [];
-        cart.activeRestaurant = null;
-        cart.totals = {
-            itemsTotal: 0,
-            deliveryFee: 0,
-            platformFee: 0,
-            taxes: 0,
-            discount: 0,
-            grandTotal: 0
-        };
-        cart.appliedPromo = undefined;
-        await cart.save();
+        try {
+            await newOrder.populate([
+                { path: 'user', select: 'firstName lastName email mobile' },
+                { path: 'items.foodItem', select: 'name description image video price currency preparationTime postType' },
+                { path: 'items.foodPartner', select: 'companyName email mobile address' }
+            ]);
+        } catch (popErr) {
+            console.error(`[req:${req.id}] Failed to populate order ${newOrder._id}:`, popErr.message);
+        }
 
         res.status(201).json({
             success: true,

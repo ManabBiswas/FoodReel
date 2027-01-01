@@ -114,41 +114,69 @@ test('toggleAdminActive refuses to deactivate the last active admin', async () =
 });
 
 test('toggleAdminActive deactivates an admin when others remain', async () => {
-    const doc = { _id: 'admin-2', email: 'x@b.c', isActive: true, save: async () => { doc.saved = true; } };
+    const doc = { _id: 'admin-2', email: 'x@b.c', isActive: true };
+    const origFindOneAndUpdate = adminModel.findOneAndUpdate;
     adminModel.findById = async () => doc;
     adminModel.countDocuments = async () => 2;
+    adminModel.findOneAndUpdate = async (filter, update) => {
+        doc.isActive = update.$set.isActive;
+        doc.saved = true;
+        return doc;
+    };
 
-    const res = fakeRes();
-    await adminController.toggleAdminActive({ params: { adminId: 'admin-2' } }, res);
+    try {
+        const res = fakeRes();
+        await adminController.toggleAdminActive({ params: { adminId: 'admin-2' } }, res);
 
-    assert.equal(res.statusCode, 200);
-    assert.equal(doc.isActive, false);
-    assert.equal(doc.saved, true, 'change must be persisted');
-    assert.equal(res.body.admin.isActive, false);
+        assert.equal(res.statusCode, 200);
+        assert.equal(doc.isActive, false);
+        assert.equal(doc.saved, true, 'change must be persisted');
+        assert.equal(res.body.admin.isActive, false);
+    } finally {
+        adminModel.findOneAndUpdate = origFindOneAndUpdate;
+    }
 });
 
 test('toggleAdminActive reactivates a deactivated admin', async () => {
-    const doc = { _id: 'admin-3', email: 'y@b.c', isActive: false, save: async () => {} };
+    const doc = { _id: 'admin-3', email: 'y@b.c', isActive: false };
+    const origFindOneAndUpdate = adminModel.findOneAndUpdate;
     adminModel.findById = async () => doc;
     adminModel.countDocuments = async () => 0;
+    adminModel.findOneAndUpdate = async (filter, update) => {
+        doc.isActive = update.$set.isActive;
+        return doc;
+    };
 
-    const res = fakeRes();
-    await adminController.toggleAdminActive({ params: { adminId: 'admin-3' } }, res);
+    try {
+        const res = fakeRes();
+        await adminController.toggleAdminActive({ params: { adminId: 'admin-3' } }, res);
 
-    assert.equal(res.statusCode, 200);
-    assert.equal(doc.isActive, true, 'toggle must be reversible');
+        assert.equal(res.statusCode, 200);
+        assert.equal(doc.isActive, true, 'toggle must be reversible');
+    } finally {
+        adminModel.findOneAndUpdate = origFindOneAndUpdate;
+    }
 });
 
 test('toggleAdminActive treats a legacy admin (no isActive) as active', async () => {
-    const doc = { _id: 'legacy', email: 'l@b.c', save: async () => {} }; // isActive undefined
+    const doc = { _id: 'legacy', email: 'l@b.c' }; // isActive undefined
+    const origFindOneAndUpdate = adminModel.findOneAndUpdate;
     adminModel.findById = async () => doc;
     adminModel.countDocuments = async () => 5;
+    adminModel.findOneAndUpdate = async (filter, update) => {
+        doc.isActive = update.$set.isActive;
+        return doc;
+    };
 
-    const res = fakeRes();
-    await adminController.toggleAdminActive({ params: { adminId: 'legacy' } }, res);
+    try {
+        const res = fakeRes();
+        await adminController.toggleAdminActive({ params: { adminId: 'legacy' } }, res);
 
-    assert.equal(res.statusCode, 200);
-    assert.equal(doc.isActive, false, 'first toggle on a legacy doc must deactivate, not activate');
+        assert.equal(res.statusCode, 200);
+        assert.equal(doc.isActive, false, 'first toggle on a legacy doc must deactivate, not activate');
+    } finally {
+        adminModel.findOneAndUpdate = origFindOneAndUpdate;
+    }
 });
 
 test('toggleAdminActive 404s for an unknown admin', async () => {
@@ -158,13 +186,68 @@ test('toggleAdminActive 404s for an unknown admin', async () => {
     assert.equal(res.statusCode, 404);
 });
 
+test('toggleAdminActive rolls back when two concurrent deactivations would leave zero active admins', async () => {
+    const admins = new Map([
+        ['a1', { _id: 'a1', email: 'a1@b.c', isActive: true, tokenVersion: 0 }],
+        ['a2', { _id: 'a2', email: 'a2@b.c', isActive: true, tokenVersion: 0 }],
+    ]);
+    const origFindOneAndUpdate = adminModel.findOneAndUpdate;
+    const origUpdateOne = adminModel.updateOne;
+    let flips = 0;
+
+    adminModel.findById = async (id) => admins.get(id) || null;
+    adminModel.findOneAndUpdate = async (filter, update) => {
+        const target = admins.get(filter._id);
+        if (!target) return null;
+        if (filter.isActive?.$ne === false && target.isActive === false) return null;
+        target.isActive = update.$set.isActive;
+        target.tokenVersion += update.$inc?.tokenVersion || 0;
+        flips++;
+        return target;
+    };
+    adminModel.updateOne = async (filter, update) => {
+        const target = admins.get(filter._id);
+        if (target && update.$set?.isActive !== undefined) {
+            target.isActive = update.$set.isActive;
+            target.tokenVersion += update.$inc?.tokenVersion || 0;
+        }
+        return { modifiedCount: target ? 1 : 0 };
+    };
+    // Both requests initially count 2 active admins before flipping, then see 0 after both flipped.
+    adminModel.countDocuments = async () => {
+        if (flips < 2) return 2;
+        return [...admins.values()].filter((a) => a.isActive !== false).length;
+    };
+
+    try {
+        const res1 = fakeRes();
+        const res2 = fakeRes();
+        await Promise.all([
+            adminController.toggleAdminActive({ params: { adminId: 'a1' } }, res1),
+            adminController.toggleAdminActive({ params: { adminId: 'a2' } }, res2),
+        ]);
+        const activeAfter = [...admins.values()].filter((a) => a.isActive !== false).length;
+        assert.ok(activeAfter >= 1, `expected at least 1 active admin, got ${activeAfter}`);
+        assert.equal(res1.statusCode, 400);
+        assert.equal(res2.statusCode, 400);
+    } finally {
+        adminModel.findOneAndUpdate = origFindOneAndUpdate;
+        adminModel.updateOne = origUpdateOne;
+    }
+});
+
 test('toggleAdminActive records an audit entry naming actor, target and state', async () => {
     const { adminAction } = await import('../src/middlewares/adminAudit.js');
     const AdminAuditLog = (await import('../src/models/AdminAuditLog.model.js')).default;
 
-    const doc = { _id: 'admin-9', email: 'target@b.c', isActive: true, save: async () => {} };
+    const doc = { _id: 'admin-9', email: 'target@b.c', isActive: true };
+    const origFindOneAndUpdate = adminModel.findOneAndUpdate;
     adminModel.findById = async () => doc;
     adminModel.countDocuments = async () => 2;
+    adminModel.findOneAndUpdate = async (filter, update) => {
+        doc.isActive = update.$set.isActive;
+        return doc;
+    };
 
     const saved = [];
     const realCreate = AdminAuditLog.create;
@@ -190,6 +273,7 @@ test('toggleAdminActive records an audit entry naming actor, target and state', 
         await new Promise((resolve) => setImmediate(resolve));
     } finally {
         AdminAuditLog.create = realCreate;
+        adminModel.findOneAndUpdate = origFindOneAndUpdate;
     }
 
     assert.equal(saved.length, 1);
